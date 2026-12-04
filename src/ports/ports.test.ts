@@ -38,6 +38,8 @@ describe('FakeBackend', () => {
     await f.submitRegion(null)
     await f.fitSquare(300)
     await f.fitBar(720, 136)
+    await f.setShield(false)
+    await f.openSaved(f.path, true)
     await f.minimize()
     await f.close()
     await f.logUi('warn', 'm')
@@ -55,6 +57,8 @@ describe('FakeBackend', () => {
     expect(await f.stop()).toBe(f.path)
     expect(f.calls.map((c) => c[0])).toEqual(expect.arrayContaining(['fitSquare', 'minimize', 'close']))
     expect(f.calls).toContainEqual(['fitBar', { w: 720, h: 136 }])
+    expect(f.calls).toContainEqual(['setShield', false])
+    expect(f.calls).toContainEqual(['openSaved', { path: f.path, folder: true }])
     expect(f.calls).toContainEqual(['logUi', { lvl: 'warn', msg: 'm' }])
     expect(f.calls.map((c) => c[0])).toContain('openLogs')
     expect(f.calls).toContainEqual(['openUrl', 'u'])
@@ -152,7 +156,14 @@ describe('realBackend', () => {
   it('envia mensagens ao log e abre a pasta de logs', async () => {
     await realBackend.logUi('error', 'ruim')
     await realBackend.openLogs()
-    expect(invoke.mock.calls).toEqual([['log_ui', { lvl: 'error', msg: 'ruim' }], ['open_logs']])
+    await realBackend.setShield(false)
+    await realBackend.openSaved('C:\\v.mp4', false)
+    expect(invoke.mock.calls).toEqual([
+      ['log_ui', { lvl: 'error', msg: 'ruim' }],
+      ['open_logs'],
+      ['set_shield', { on: false }],
+      ['open_saved', { path: 'C:\\v.mp4', folder: false }],
+    ])
   })
   it('atualização: inicia o ciclo e reinicia pelos comandos', async () => {
     await realBackend.updateStart()

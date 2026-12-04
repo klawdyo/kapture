@@ -24,14 +24,21 @@ export function useToolbar() {
   const err = ref('')
   const saved = ref('') // caminho do último MP4
   const cfg = ref(false) // painel de configurações aberto
+  const picking = ref(false) // escolha de modo/alvo aberta ao clicar em Gravar
+  const countdown = ref(0) // contagem regressiva (3..1) antes de iniciar
+  const delay = ref(true) // contagem regressiva de 3 s habilitada
+  const saving = ref(false) // finalizando e gravando o MP4 no disco
+  const shield = ref(true) // oculta a barra durante a gravação (e de prints)
   let offs: Off[] = []
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let cancelWait: (() => void) | null = null
 
   const active = computed(() => isActive(rec.value))
   const paused = computed(() => isPaused(rec.value))
   const clock = computed(() => fmt(rec.value.secs))
   const opts = computed(() => targetOpts(mode.value, tg.value))
-  // Linha extra: configurações abertas ou escolha de alvo (várias telas/janelas).
-  const extra = computed(() => cfg.value || (mode.value !== 'area' && opts.value.length > 1))
+  // Linha extra: configurações abertas, escolha de alvo ao gravar ou contagem regressiva.
+  const extra = computed(() => cfg.value || picking.value || countdown.value > 0)
   const size = computed(() => barSize(active.value, extra.value))
   // O medidor só mostra nível quando há microfone escolhido.
   const lvl = computed(() => (mic.value ? level.value : 0))
@@ -60,13 +67,67 @@ export function useToolbar() {
     rec.value = await b.state()
   }
 
+  /** Limpa o temporizador da contagem regressiva, se houver, resolvendo como cancelado. */
+  function clearTimer(): void {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+    const cb = cancelWait
+    cancelWait = null
+    cb?.()
+  }
+
+  /** Aguarda `secs` segundos atualizando `countdown`; devolve false se cancelado. */
+  function waitCountdown(secs: number): Promise<boolean> {
+    clearTimer()
+    countdown.value = secs
+    return new Promise((resolve) => {
+      cancelWait = () => resolve(false)
+      const step = () => {
+        if (countdown.value <= 1) {
+          countdown.value = 0
+          timer = null
+          cancelWait = null
+          resolve(true)
+          return
+        }
+        countdown.value--
+        timer = setTimeout(step, 1000)
+      }
+      timer = setTimeout(step, 1000)
+    })
+  }
+
+  /** Abre o seletor de modo (Tela / Janela / Área) ao clicar em Gravar. */
+  function openPick(): void {
+    cfg.value = false
+    picking.value = true
+  }
+
+  /** Cancela a escolha de modo ou a contagem regressiva em andamento. */
+  function cancelPick(): void {
+    clearTimer()
+    countdown.value = 0
+    picking.value = false
+  }
+
+  /** Inicia a gravação (com seleção de área e contagem regressiva quando ativas). */
   async function start(): Promise<void> {
     await run(async () => {
       let region: Region | undefined
       if (mode.value === 'area') {
         const r = await b.pickRegion()
-        if (!r) return // cancelado no seletor
+        if (!r) {
+          picking.value = false
+          return // cancelado no seletor
+        }
         region = r
+      }
+      picking.value = false
+      if (delay.value) {
+        const ok = await waitCountdown(3)
+        if (!ok) return
       }
       saved.value = ''
       const warn = await b.start(
@@ -78,11 +139,17 @@ export function useToolbar() {
     })
   }
 
+  /** Encerra a gravação e sinaliza estado de salvamento enquanto o MP4 é fechado. */
   async function stop(): Promise<void> {
-    await run(async () => {
-      saved.value = await b.stop()
-      await refresh()
-    })
+    saving.value = true
+    try {
+      await run(async () => {
+        saved.value = await b.stop()
+        await refresh()
+      })
+    } finally {
+      saving.value = false
+    }
   }
 
   /** Alterna pausa/retomada. */
@@ -118,13 +185,28 @@ export function useToolbar() {
   /** Abre a pasta de logs no Explorer. */
   const openLogs = (): Promise<void> => run(() => b.openLogs())
 
+  /** Abre o vídeo salvo ou a pasta dele no Explorer. */
+  function openSaved(folder: boolean): Promise<void> {
+    return saved.value ? run(() => b.openSaved(saved.value, folder)) : Promise.resolve()
+  }
+
+  /** Alterna a proteção que oculta a barra da captura e dos prints ao gravar. */
+  function toggleShield(): Promise<void> {
+    shield.value = !shield.value
+    return run(() => b.setShield(shield.value))
+  }
+
   /** Minimiza a janela da barra. */
   const minimize = (): Promise<void> => run(() => b.minimize())
   /** Fecha a barra (encerra o app). */
   const close = (): Promise<void> => run(() => b.close())
 
   const toggleSys = (): void => { sys.value = !sys.value }
-  const toggleCfg = (): void => { cfg.value = !cfg.value }
+  const toggleDelay = (): void => { delay.value = !delay.value }
+  const toggleCfg = (): void => {
+    picking.value = false
+    cfg.value = !cfg.value
+  }
 
   async function init(): Promise<void> {
     await run(async () => {
@@ -140,14 +222,15 @@ export function useToolbar() {
   }
 
   function dispose(): void {
+    clearTimer()
     offs.forEach((f) => f())
     offs = []
     void b.micStop().catch(() => {}) // descarta: desliga o medidor
   }
 
   return {
-    mode, cam, mic, tid, sys, fps, devs, level, rec, err, saved, cfg,
+    mode, cam, mic, tid, sys, fps, devs, level, rec, err, saved, cfg, picking, countdown, delay, saving, shield,
     active, paused, clock, opts, lvl, extra, size,
-    init, dispose, start, stop, pause, toggle, setMode, setCam, toggleSys, toggleCfg, setMic, openLogs, minimize, close,
+    init, dispose, start, stop, pause, toggle, openPick, cancelPick, setMode, setCam, toggleSys, toggleDelay, toggleCfg, toggleShield, setMic, openLogs, openSaved, minimize, close,
   }
 }

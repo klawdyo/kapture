@@ -42,6 +42,10 @@ export interface Backend {
   close(): Promise<void>
   /** Redimensiona a barra (px lógicos), mantendo o centro da base. */
   fitBar(w: number, h: number): Promise<void>
+  /** Define se a barra fica oculta da captura (e de prints) durante a gravação. */
+  setShield(on: boolean): Promise<void>
+  /** Abre o vídeo salvo ou a pasta dele no Explorer. */
+  openSaved(path: string, folder: boolean): Promise<void>
   /** Força a janela atual a ficar quadrada (px físicos). */
   fitSquare(size: number): Promise<void>
   onMic(cb: (level: number) => void): Promise<Off>

@@ -30,27 +30,30 @@ describe('ToolbarApp', () => {
     await w.find('button[title="Configurações"]').trigger('click')
     await flushPromises()
     expect(b.calls.find((c) => c[0] === 'fitBar')![1]).toEqual({ w: 720, h: 184 })
-    expect(w.find('.tgt').exists()).toBe(true) // seletor de alvo na linha extra
     await w.find('button[title="Áudio do sistema"]').trigger('click')
+    await w.find('button[title*="Contagem"]').trigger('click') // desliga contagem de 3s para gravar direto
     const logs = w.find('button[title="Abrir pasta de logs"]')
     expect(logs.text()).toBe('Abrir logs')
     await logs.trigger('click')
     expect(b.calls.some((c) => c[0] === 'openLogs')).toBe(true)
     await w.find('select[aria-label="Quadros por segundo"]').setValue('60')
-    // alvo, câmera e mic
-    await w.find('select[aria-label="Alvo"]').setValue('1')
+    // câmera e mic
     await w.find('select[aria-label="Sem câmera"]').setValue('c1')
     await w.find('select[aria-label="Sem microfone"]').setValue('m1')
     b.emit('mic', 0.9)
+    // clica em Gravar: abre escolha de modo e alvo
+    await w.find('button[title="Gravar"]').trigger('click')
+    expect(w.find('select[aria-label="Alvo"]').exists()).toBe(true)
+    await w.find('select[aria-label="Alvo"]').setValue('1')
     // área não tem seletor de alvo
     await w.findAll('.seg button')[2].trigger('click')
     expect(w.find('select[aria-label="Alvo"]').exists()).toBe(false)
     await w.findAll('.seg button')[0].trigger('click')
-    // grava
-    await w.find('button[title="Gravar"]').trigger('click')
+    // começa a gravação
+    await w.find('button[title="Começar gravação"]').trigger('click')
     await flushPromises()
     expect(w.find('.clock').text()).toBe('00:00')
-    expect(b.calls.filter((c) => c[0] === 'fitBar').at(-1)![1]).toEqual({ w: 150, h: 48 }) // pílula
+    expect(b.calls.filter((c) => c[0] === 'fitBar').at(-1)![1]).toEqual({ w: 170, h: 48 }) // pílula
     expect(b.calls.find((c) => c[0] === 'start')![1]).toMatchObject({ sys: false, fps: 60, micId: 'm1', targetId: 1 })
     // pílula: sem botão de pausa; tudo arrastável menos o botão de parar
     expect(w.find('button[title="Pausar"]').exists()).toBe(false)
@@ -58,21 +61,53 @@ describe('ToolbarApp', () => {
     expect(w.find('.dot').attributes('data-tauri-drag-region')).toBeDefined()
     expect(w.find('.clock').attributes('data-tauri-drag-region')).toBeDefined()
     expect(w.find('button[title="Parar"]').attributes('data-tauri-drag-region')).toBeUndefined()
-    // para
+    // para (mostra Salvando… enquanto finaliza o arquivo)
+    let resolveStop!: (p: string) => void
+    b.stop = () => new Promise<string>((r) => {
+      resolveStop = r
+    })
     await w.find('button[title="Parar"]').trigger('click')
     await flushPromises()
+    expect(w.find('.clock').text()).toBe('Salvando…')
+    expect(w.find('button[title="Parar"]').attributes('disabled')).toBeDefined()
+    b.st = { state: 'idle', secs: 0 }
+    resolveStop(b.path)
+    await flushPromises()
     expect(w.find('.ok').exists()).toBe(true)
+    // abrir vídeo e pasta
+    await w.find('button[title="Abrir vídeo"]').trigger('click')
+    await w.find('button[title="Abrir pasta do vídeo"]').trigger('click')
+    expect(b.calls).toContainEqual(['openSaved', { path: b.path, folder: false }])
+    expect(b.calls).toContainEqual(['openSaved', { path: b.path, folder: true }])
+    // configurações: abre painel e alterna proteção de captura
+    await w.find('button[title="Configurações"]').trigger('click')
+    await w.find('button[title*="Ocultar barra"]').trigger('click')
+    expect(b.calls).toContainEqual(['setShield', false])
     // minimizar e fechar
     await w.find('button[title="Minimizar"]').trigger('click')
     await w.find('button[title="Fechar"]').trigger('click')
     expect(b.calls.map((c) => c[0])).toEqual(expect.arrayContaining(['minimize', 'close']))
     expect(w.find('[data-tauri-drag-region]').exists()).toBe(true)
-    // erro
+    // erro ao iniciar gravação
     b.fail = 'Falhou'
     await w.find('button[title="Gravar"]').trigger('click')
+    await w.find('button[title="Começar gravação"]').trigger('click')
     await flushPromises()
     expect(w.find('.err').text()).toBe('Falhou')
     expect(w.find('.err').attributes('data-tauri-drag-region')).toBeDefined()
+    // cancela escolha e contagem regressiva
+    b.fail = null
+    await w.find('button[title="Gravar"]').trigger('click')
+    await w.find('button[title="Cancelar escolha"]').trigger('click')
+    expect(w.find('button[title="Começar gravação"]').exists()).toBe(false)
+    await w.find('button[title="Configurações"]').trigger('click')
+    await w.find('button[title*="Contagem"]').trigger('click') // religa 3s
+    await w.find('button[title="Gravar"]').trigger('click')
+    await w.find('button[title="Começar gravação"]').trigger('click')
+    expect(w.find('.cd').text()).toBe('Gravando em 3…')
+    await w.find('button[title="Cancelar contagem"]').trigger('click')
+    await flushPromises()
+    expect(w.find('.cd').exists()).toBe(false)
     w.unmount()
     expect(b.subs('hotkey')).toBe(0)
   })
@@ -135,6 +170,11 @@ describe('RegionSelector: botões', () => {
     const [go, cancel] = w.findAll('.act')
     expect(go.text()).toBe('Gravar nesta área')
     expect(cancel.text()).toBe('Cancelar')
+    // botões de proporção fixa: 1:1 ajusta para quadrado
+    const rts = w.findAll('.rt')
+    expect(rts.map((b) => b.text())).toEqual(['Livre', '16:9', '9:16', '4:3', '3:4', '1:1'])
+    await rts[5].trigger('click')
+    expect(w.find('.tag').text()).toBe('200 × 200')
     // a etiqueta é só informativa: não é botão
     expect(w.find('.tag').element.tagName).toBe('DIV')
     // clicar nos botões não começa um novo desenho
@@ -142,7 +182,7 @@ describe('RegionSelector: botões', () => {
     await go.trigger('click')
     await cancel.trigger('click')
     await flushPromises()
-    expect(b.calls.map((c) => c[1])).toEqual([{ x: 10, y: 20, w: 200, h: 100 }, null])
+    expect(b.calls.map((c) => c[1])).toEqual([{ x: 10, y: 0, w: 200, h: 200 }, null])
     w.unmount()
   })
 })
@@ -173,7 +213,10 @@ describe('ToolbarApp: atualização', () => {
     expect(b.calls.at(-1)).toEqual(['updateApply', undefined])
     expect(u.calls).toEqual([])
     // modo compacto de gravação: sem status
+    await w.find('button[title="Configurações"]').trigger('click')
+    await w.find('button[title*="Contagem"]').trigger('click')
     await w.find('button[title="Gravar"]').trigger('click')
+    await w.find('button[title="Começar gravação"]').trigger('click')
     await flushPromises()
     expect(w.find('.pill').exists()).toBe(true)
     expect(w.find(status).exists()).toBe(false)
@@ -211,7 +254,10 @@ describe('ToolbarApp: atualização', () => {
     await w.find(dot).trigger('click')
     await w.findAll('.act button')[0].trigger('click') // Baixar
     expect(b.calls).toContainEqual(['openUrl', rel])
+    await w.find('button[title="Configurações"]').trigger('click')
+    await w.find('button[title*="Contagem"]').trigger('click')
     await w.find('button[title="Gravar"]').trigger('click')
+    await w.find('button[title="Começar gravação"]').trigger('click')
     await flushPromises()
     expect(w.find(dot).exists()).toBe(false)
     w.unmount()
