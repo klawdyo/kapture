@@ -89,6 +89,20 @@ Os guards estáticos (leitura de arquivos do repositório, rodam no Linux do CI)
 - **Pages:** precisa estar habilitado com fonte GitHub Actions, e o deploy fica em job separado do build.
 - **Teste:** sem teste de código (configuração do GitHub e do runner); a causa fica registrada aqui.
 
+<a id="p11"></a>
+## P11 Áudio falhava no Initialize com 0x80070057 (WAVEFORMATEXTENSIBLE truncado)
+- **Sintoma:** `Initialize falhou ... HRESULT 0x80070057 (Parâmetro incorreto.)` ao abrir som do sistema/microfone, exibindo "Não foi possível usar o som do sistema; a gravação segue sem ele." na barra.
+- **Causa raiz:** `read_mix` em `audio.rs` copiava só os 18 bytes de `WAVEFORMATEX` (com `wFormatTag = 0xFFFE` e `cbSize = 22`), liberava o ponteiro de `GetMixFormat` e passava `&mix` para `Initialize`, que lia lixo da pilha no lugar dos 22 bytes extras de `WAVEFORMATEXTENSIBLE`.
+- **Correção:** manter o ponteiro bruto de `GetMixFormat` vivo via `MixFmt` (`Drop` com `CoTaskMemFree`) e passá-lo diretamente a `Initialize`.
+- **Teste:** `crates/cap-core/tests/guards.rs`, `audio_no_autoconvert` (proíbe passar `&mix` para `Initialize`).
+
+<a id="p12"></a>
+## P12 Roda distorcida na pílula e travamento ao finalizar
+- **Sintoma:** `.dot` e botão de parar (`RecBtn`) achatavam em ovais na pílula quando havia texto em `.err`; ao parar a gravação, a pílula parecia travada por ~2,5 s enquanto o MP4 era fechado.
+- **Causa raiz:** `.dot`, `.btn.round` e `.btn.rec` não tinham `flex-shrink: 0` / `flex: none`, e `.pill .err` não truncava com `flex: 1; min-width: 0`. Faltava estado `saving` durante `stop()`.
+- **Correção:** `flex-shrink: 0` nos botões circulares (`src/ui/Btn.vue`), `flex: none` em `.dot`/`.clock` e truncamento de `.pill .err` (`src/windows/ToolbarApp.vue`), estado `saving` ("Salvando…") e botões **Abrir**/**Pasta** após salvar (`src/composables/useToolbar.ts`, `src-tauri/src/commands.rs`), e opção "Ocultar barra" nas Configurações (`src-tauri/src/adapters/events.rs`).
+- **Teste:** `src/windows/windows.test.ts` e `src/composables/composables.test.ts` (100% de cobertura).
+
 ## Não validado em Windows real
 
 Captura, microfone, webcam, gravação em MP4, mica, sombra, `fit_toolbar`, atalho global, ícone embutido no exe sem bundle, CSP e CORS da verificação de atualização. A lista oficial está em [CLAUDE.md](../../CLAUDE.md), seção "O que nunca foi validado em Windows real". Não afirme que funcionam sem teste numa máquina Windows.
