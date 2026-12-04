@@ -1,5 +1,5 @@
 // Testes dos composables (portas FAKE).
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeBackend, FakeMedia, FakeUpdates } from '../ports/fake'
 import { setPorts } from '../ports'
 import { useRegion } from './useRegion'
@@ -78,6 +78,7 @@ describe('useToolbar', () => {
   it('grava, pausa, retoma e para', async () => {
     const t = useToolbar()
     await t.init()
+    t.toggleDelay() // sem contagem neste teste
     t.mic.value = 'm1'
     await t.toggle() // inicia
     expect(b.calls.find((c) => c[0] === 'start')![1]).toEqual({
@@ -96,6 +97,7 @@ describe('useToolbar', () => {
   })
   it('modo área usa o seletor; cancelar não grava', async () => {
     const t = useToolbar()
+    t.toggleDelay()
     t.setMode('area')
     await t.start()
     expect(b.calls.some((c) => c[0] === 'start')).toBe(false)
@@ -105,6 +107,7 @@ describe('useToolbar', () => {
   })
   it('aviso do backend (áudio dispensado) aparece na barra sem parar a gravação', async () => {
     const t = useToolbar()
+    t.toggleDelay()
     b.warn = 'Não foi possível usar o microfone; a gravação segue sem ele.'
     await t.start()
     expect(t.rec.value.state).toBe('rec')
@@ -112,10 +115,33 @@ describe('useToolbar', () => {
   })
   it('atalho alterna gravação', async () => {
     const t = useToolbar()
+    t.toggleDelay()
     await t.init()
     b.emit('hotkey')
     await flush()
     expect(b.st.state).toBe('rec')
+  })
+  it('contagem regressiva de 3s inicia e pode ser cancelada', async () => {
+    vi.useFakeTimers()
+    try {
+      const t = useToolbar()
+      t.openPick()
+      expect(t.picking.value).toBe(true)
+      const p1 = t.start()
+      expect(t.countdown.value).toBe(3)
+      t.cancelPick()
+      await p1
+      expect(t.countdown.value).toBe(0)
+      expect(b.calls.some((c) => c[0] === 'start')).toBe(false)
+      const p2 = t.start()
+      expect(t.countdown.value).toBe(3)
+      await vi.advanceTimersByTimeAsync(3000)
+      await p2
+      expect(t.countdown.value).toBe(0)
+      expect(b.st.state).toBe('rec')
+    } finally {
+      vi.useRealTimers()
+    }
   })
   it('câmera, áudio do sistema e painel', async () => {
     const t = useToolbar()
@@ -126,8 +152,18 @@ describe('useToolbar', () => {
     ])
     t.toggleSys()
     expect(t.sys.value).toBe(false)
+    t.toggleDelay()
+    expect(t.delay.value).toBe(false)
     t.toggleCfg()
     expect(t.cfg.value).toBe(true)
+    await t.toggleShield()
+    expect(t.shield.value).toBe(false)
+    expect(b.calls).toContainEqual(['setShield', false])
+    await t.openSaved(false) // sem vídeo salvo: não chama backend
+    await t.start()
+    await t.stop()
+    await t.openSaved(true)
+    expect(b.calls).toContainEqual(['openSaved', { path: b.path, folder: true }])
   })
   it('minimiza e fecha pela porta', async () => {
     const t = useToolbar()
@@ -140,16 +176,17 @@ describe('useToolbar', () => {
   })
   it('a janela acompanha o conteúdo: linha extra e pílula', async () => {
     const t = useToolbar()
+    t.toggleDelay()
     await t.init()
     const fits = () => b.calls.filter((c) => c[0] === 'fitBar').map((c) => c[1])
-    expect(t.extra.value).toBe(false) // um só monitor
+    expect(t.extra.value).toBe(false) // fechado no repouso
     t.toggleCfg()
     await flush()
     expect(fits()).toEqual([{ w: 720, h: 184 }])
     t.toggleCfg()
     await t.toggle() // grava: pílula
     await flush()
-    expect(fits().at(-1)).toEqual({ w: 150, h: 48 })
+    expect(fits().at(-1)).toEqual({ w: 170, h: 48 })
     b.fail = 'sem janela'
     t.toggleCfg()
     t.toggleCfg()
@@ -157,12 +194,13 @@ describe('useToolbar', () => {
     await flush()
     expect(t.err.value).toBe('sem janela')
   })
-  it('várias telas abrem a linha extra, exceto no modo área', async () => {
-    b.tg.monitors.push({ id: 2, name: 'Tela 2', w: 1280, h: 720, x: 1920, y: 0, primary: false })
+  it('escolha de modo ao clicar em Gravar abre a linha extra', async () => {
     const t = useToolbar()
     await t.init()
+    expect(t.extra.value).toBe(false)
+    t.openPick()
     expect(t.extra.value).toBe(true)
-    t.setMode('area')
+    t.cancelPick()
     expect(t.extra.value).toBe(false)
   })
 })
@@ -250,7 +288,7 @@ describe('useRegion', () => {
     expect(r.act.value).toBe('se')
     r.move(1000, 700)
     expect(r.css.value).toEqual({ x: 824, y: 618, w: 176, h: 82 })
-    expect(r.below.value).toBe(true)
+    expect(r.below.value).toBe(false) // encostado na base: faixa entra no retângulo
     r.up()
     r.down(10, 10) // fora: nova seleção
     expect(r.act.value).toBe(null)
@@ -259,6 +297,8 @@ describe('useRegion', () => {
     r.up()
     expect(r.css.value).toEqual({ x: 10, y: 10, w: 50, h: 50 })
     expect(r.below.value).toBe(true)
+    r.setRatio('1:1')
+    expect(r.css.value.w).toBe(r.css.value.h)
   })
   it('setas movem 1 px (Shift 10) e Alt redimensiona', async () => {
     const r = useRegion()

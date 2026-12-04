@@ -72,6 +72,8 @@ export class FakeBackend implements Backend {
   async minimize() { await this.c('minimize') }
   async close() { await this.c('close') }
   async fitBar(w: number, h: number) { await this.c('fitBar', { w, h }) }
+  async setShield(on: boolean) { await this.c('setShield', on) }
+  async openSaved(path: string, folder: boolean) { await this.c('openSaved', { path, folder }) }
   async fitSquare(size: number) { await this.c('fitSquare', size) }
   onMic(cb: (l: number) => void) { return this.on('mic', cb) }
   onState(cb: (s: RecState) => void) { return this.on('state', cb) }

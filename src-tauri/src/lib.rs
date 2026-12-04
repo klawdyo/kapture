@@ -89,7 +89,8 @@ fn wire(app: AppHandle) -> Arc<Core> {
         pick: RegionPick::new(picker, log.clone()),
         meter: MicMeter::new(p.cap, events.clone(), log.clone()),
         url: UrlOpen::new(p.opener, log.clone()),
-        upd: Update::new(p.updater, events, log.clone()),
+        upd: Update::new(p.updater, events.clone(), log.clone()),
+        events,
         chan,
         log,
     })
@@ -184,6 +185,8 @@ pub fn run() {
             commands::update_start,
             commands::update_apply,
             commands::fit_toolbar,
+            commands::set_shield,
+            commands::open_saved,
         ])
         .run(tauri::generate_context!())
         .expect("falha ao iniciar o kapture");

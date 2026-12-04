@@ -5,7 +5,10 @@ import { pickCam } from './cam'
 import { detail, msg } from './err'
 import { fmtError, fmtReject, fmtVue } from './log'
 import { idle, isActive, isPaused } from './rec'
-import { big, cursor, HANDLES, hit, label, MIN, norm, org, phys, pin, resize, room, shift } from './rect'
+import {
+  big, cursor, drawRatio, fitRatio, HANDLES, hit, label, MIN, norm, org, phys, pin, ratioOf, RATIOS, resize,
+  resizeRatio, room, shift,
+} from './rect'
 import { BAR, barSize, EXTRA_H, fit, PILL } from './size'
 import { fmt } from './time'
 
@@ -70,6 +73,29 @@ describe('rect: alças, mover e redimensionar', () => {
   it('etiqueta cabe abaixo?', () => {
     expect(room(r, b)).toBe(true)
     expect(room({ x: 0, y: 0, w: 10, h: 580 }, b)).toBe(false)
+  })
+  it('proporções fixas: desenho, ajuste e redimensionamento', () => {
+    expect(RATIOS.map((x) => x.id)).toEqual(['free', '16:9', '9:16', '4:3', '3:4', '1:1'])
+    expect(ratioOf('free')).toBeNull()
+    expect(ratioOf('16:9')).toBeCloseTo(16 / 9)
+    expect(ratioOf('1:1')).toBe(1)
+    // desenho livre e com proporção fixa (inclusive invertido e limitado à tela)
+    expect(drawRatio({ x: 10, y: 10 }, { x: 110, y: 60 }, null, b)).toEqual({ x: 10, y: 10, w: 100, h: 50 })
+    expect(drawRatio({ x: 100, y: 100 }, { x: 260, y: 120 }, 16 / 9, b)).toEqual({ x: 100, y: 100, w: 160, h: 90 })
+    expect(drawRatio({ x: 200, y: 200 }, { x: 190, y: 100 }, 1, b)).toEqual({ x: 100, y: 100, w: 100, h: 100 })
+    expect(drawRatio({ x: 750, y: 500 }, { x: 800, y: 600 }, 16 / 9, b)).toEqual({ x: 750, y: 500, w: 50, h: 28 })
+    expect(drawRatio({ x: 500, y: 550 }, { x: 700, y: 600 }, 1 / 2, b)).toEqual({ x: 500, y: 550, w: 25, h: 50 })
+    // ajuste de retângulo existente
+    expect(fitRatio(r, null, b)).toEqual(r)
+    expect(fitRatio({ x: 100, y: 100, w: 160, h: 100 }, 16 / 9, b)).toEqual({ x: 100, y: 105, w: 160, h: 90 })
+    // redimensionamento mantendo proporção nas alças
+    expect(resizeRatio(r, 'se', 10, 0, b, null)).toEqual({ x: 100, y: 100, w: 210, h: 100 })
+    const sq = { x: 100, y: 100, w: 100, h: 100 }
+    expect(resizeRatio(sq, 'se', 50, 10, b, 1)).toEqual({ x: 100, y: 100, w: 150, h: 150 })
+    expect(resizeRatio(sq, 'se', 10, 50, b, 1)).toEqual({ x: 100, y: 100, w: 150, h: 150 })
+    expect(resizeRatio(sq, 'nw', -20, -20, b, 1)).toEqual({ x: 80, y: 80, w: 120, h: 120 })
+    expect(resizeRatio(sq, 'n', 0, -20, b, 1)).toEqual({ x: 90, y: 80, w: 120, h: 120 })
+    expect(resizeRatio(sq, 'w', -20, 0, b, 1)).toEqual({ x: 80, y: 90, w: 120, h: 120 })
   })
 })
 

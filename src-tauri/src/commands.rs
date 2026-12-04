@@ -2,6 +2,7 @@
 //! aos casos de uso do `cap-core`. Erros chegam à interface como texto
 //! em português (contrato).
 
+use crate::adapters::TauriEvents;
 use cap_core::app::{CamCtl, Lister, MicMeter, Recorder, RegionPick, Update, UrlOpen};
 use cap_core::domain::{Devices, RecCfg, RecState, Region, Targets};
 use cap_core::log::{log_ipc, log_ipc_err, log_ui as ui_line};
@@ -21,6 +22,7 @@ pub struct Core {
     pub meter: MicMeter,
     pub url: UrlOpen,
     pub upd: Update,
+    pub events: Arc<TauriEvents>,
     pub chan: Arc<PickChan>,
     pub log: Arc<dyn Log>,
 }
@@ -180,5 +182,36 @@ pub fn fit_toolbar(st: St<'_>, app: tauri::AppHandle, w: f64, h: f64) -> Result<
     let r = crate::fit_toolbar(&app, w, h);
     // Chamado a cada mudança da barra: só as falhas vão ao log.
     log_ipc_err(&*st.log, "fit_toolbar", &r);
+    r
+}
+
+/// Define se a barra deve ser ocultada da captura (e de prints) durante a gravação.
+#[tauri::command]
+pub fn set_shield(st: St<'_>, on: bool) {
+    st.events.set_shield(on);
+}
+
+/// Abre o vídeo MP4 salvo ou a pasta dele no Explorer com o arquivo selecionado.
+#[tauri::command]
+pub fn open_saved(st: St<'_>, path: String, folder: bool) -> Result<(), String> {
+    // Validação mínima: só abre arquivos .mp4 existentes em disco.
+    let p = std::path::Path::new(&path);
+    let ok_ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("mp4"));
+    if !ok_ext || !p.is_file() {
+        return Err("Arquivo de gravação não encontrado.".to_string());
+    }
+    let r = if folder {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{path}"))
+            .spawn()
+    } else {
+        std::process::Command::new("explorer").arg(&path).spawn()
+    }
+    .map(|_| ())
+    .map_err(|e| format!("Não foi possível abrir o arquivo: {e}"));
+    log_ipc_err(&*st.log, "open_saved", &r);
     r
 }

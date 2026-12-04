@@ -25,9 +25,10 @@ withDefaults(
 }
 .btn:hover { background: var(--hov); color: var(--fg); }
 .btn:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
+.btn:disabled { opacity: 0.55; cursor: wait; }
 .btn.on { background: var(--hov); color: var(--fg); }
-.btn.round { width: 32px; padding: 0; border-radius: 50%; }
+.btn.round { flex-shrink: 0; width: 32px; padding: 0; border-radius: 50%; }
 .btn.col { flex-direction: column; gap: 5px; height: auto; }
-.btn.rec { width: 36px; height: 36px; background: var(--red); color: #fff; }
+.btn.rec { flex-shrink: 0; width: 36px; height: 36px; background: var(--red); color: #fff; }
 .btn.rec:hover { background: var(--red2); }
 </style>

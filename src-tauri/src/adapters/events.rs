@@ -17,25 +17,43 @@ pub struct TauriEvents {
     app: AppHandle,
     /// Última proteção aplicada à barra (evita reaplicar a cada tique de 1 s).
     on: AtomicBool,
+    /// Preferência do usuário: ocultar a barra durante a gravação (padrão: sim).
+    enabled: AtomicBool,
+    /// Se há gravação ativa ou pausada no momento.
+    active: AtomicBool,
 }
 
 impl TauriEvents {
+    /// Cria o emissor de eventos com a proteção de captura habilitada por padrão.
     pub fn new(app: AppHandle) -> Self {
         Self {
             app,
             on: AtomicBool::new(false),
+            enabled: AtomicBool::new(true),
+            active: AtomicBool::new(false),
         }
     }
 
-    /// Liga ou desliga a exclusão da barra da captura conforme a regra pura `protected`.
-    /// Só gravando a barra some do vídeo; ocioso, o Print Screen a enxerga.
-    fn shield(&self, st: &RecState) {
-        let on = protected(st.state);
-        if self.on.swap(on, Ordering::SeqCst) != on {
+    /// Aplica na janela `toolbar` a combinação de preferência do usuário e estado da gravação.
+    fn sync(&self) {
+        let want = self.enabled.load(Ordering::SeqCst) && self.active.load(Ordering::SeqCst);
+        if self.on.swap(want, Ordering::SeqCst) != want {
             if let Some(w) = self.app.get_webview_window("toolbar") {
-                let _ = w.set_content_protected(on);
+                let _ = w.set_content_protected(want);
             }
         }
+    }
+
+    /// Atualiza a preferência de ocultar a barra durante a gravação e sincroniza a janela.
+    pub fn set_shield(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::SeqCst);
+        self.sync();
+    }
+
+    /// Liga ou desliga a exclusão da barra da captura conforme a regra pura `protected`.
+    fn shield(&self, st: &RecState) {
+        self.active.store(protected(st.state), Ordering::SeqCst);
+        self.sync();
     }
 }
 
