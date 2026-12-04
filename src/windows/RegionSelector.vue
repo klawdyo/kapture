@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, reactive } from 'vue'
 import { useRegion } from '../composables/useRegion'
-import { HANDLES } from '../domain/rect'
+import { HANDLES, RATIOS } from '../domain/rect'
 import Box from '../ui/Box.vue'
 import Btn from '../ui/Btn.vue'
 
@@ -27,10 +27,16 @@ onBeforeUnmount(r.dispose)
     >
       <Box v-for="h in HANDLES" :key="h" class="hh" :class="[h, h.length === 2 ? 'cn' : 'hd', { act: r.act === h }]" />
       <Box class="low" :class="{ in: !r.below }" @mousedown.stop>
-        <!-- Etiqueta informativa (só mostra o tamanho) e, ao lado, os botões de ação. -->
-        <Box class="tag">{{ r.tag }}</Box>
-        <Btn class="act go" @click="r.go()">Gravar nesta área</Btn>
-        <Btn class="act" @click="r.cancel()">Cancelar</Btn>
+        <!-- Linha principal: etiqueta informativa (sem borda/hover) e botões de ação. -->
+        <Box class="bar">
+          <Box class="tag">{{ r.tag }}</Box>
+          <Btn class="act go" @click="r.go()">Gravar nesta área</Btn>
+          <Btn class="act" @click="r.cancel()">Cancelar</Btn>
+        </Box>
+        <!-- Botões de proporção fixa ou livre (visual de botão, distinto da etiqueta). -->
+        <Box class="ratios">
+          <Btn v-for="rt in RATIOS" :key="rt.id" class="rt" :on="r.ratio === rt.id" @click="r.setRatio(rt.id)">{{ rt.lb }}</Btn>
+        </Box>
       </Box>
     </Box>
     <Box v-if="r.err" class="err">{{ r.err }}</Box>
@@ -62,11 +68,12 @@ onBeforeUnmount(r.dispose)
 /* Alça em uso: vermelho vivo (indicador ativo da marca), para ficar claro qual lado está sendo ajustado. */
 .cn.act { border-color: var(--red); }
 .hd.act { background: var(--red); }
-/* Faixa abaixo do retângulo: etiqueta de tamanho e botões lado a lado. */
+/* Faixa abaixo do retângulo: ações e proporções em duas linhas compactas. */
 .low {
   position: absolute; left: 50%; top: calc(100% + 12px); transform: translateX(-50%);
-  display: flex; align-items: center; gap: 8px; white-space: nowrap; cursor: default;
+  display: flex; flex-direction: column; align-items: center; gap: 6px; white-space: nowrap; cursor: default;
 }
+.bar, .ratios { display: flex; align-items: center; gap: 6px; }
 /* Sem espaço abaixo (retângulo na borda da tela): a faixa entra pelo lado de dentro. */
 .low.in { top: auto; bottom: 12px; }
 /* Etiqueta informativa: chapada, sem borda nem hover, para não parecer botão. */
@@ -74,6 +81,10 @@ onBeforeUnmount(r.dispose)
   padding: 3px 10px; border-radius: 6px; background: #1e293b; color: #f1f5f9; font-size: 12px;
   font-variant-numeric: tabular-nums; pointer-events: none;
 }
+/* Botões de proporção: borda e hover visíveis para não confundir com a etiqueta. */
+.rt { height: 24px; padding: 0 9px; border: 1px solid rgba(255, 255, 255, 0.25); background: rgba(30, 41, 59, 0.9); color: #e2e8f0; font-size: 11.5px; }
+.rt:hover { background: #334155; color: #fff; }
+.rt.on { background: #2563eb; border-color: #60a5fa; color: #fff; font-weight: 600; }
 /* Botões de ação: borda clara, fundo mais claro que a etiqueta e hover (o Btn genérico traz o resto). */
 .act { height: 30px; padding: 0 14px; border: 1px solid rgba(255, 255, 255, 0.35); background: #334155; color: #f8fafc; font-size: 12.5px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35); }
 .act:hover { background: #475569; }

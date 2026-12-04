@@ -2,7 +2,8 @@
 import { computed, ref } from 'vue'
 import { msg } from '../domain/err'
 import {
-  big, cursor, hit, label, norm, org as orgOf, phys, pin, resize, room, shift, type Handle, type Hit, type Pt,
+  big, cursor, drawRatio, fitRatio, hit, label, org as orgOf, phys, pin, ratioOf, resizeRatio, room, shift,
+  type Handle, type Hit, type Pt, type Ratio,
 } from '../domain/rect'
 import type { Dim } from '../domain/size'
 import type { Region } from '../domain/types'
@@ -23,6 +24,7 @@ export function useRegion() {
   const org = ref<Region>({ x: 0, y: 0, w: 0, h: 0 }) // retângulo no início do gesto
   const from = ref<Pt>({ x: 0, y: 0 }) // ponto do mouse no início do gesto
   const over = ref<Hit>(null) // alvo sob o mouse (define o cursor)
+  const ratio = ref<Ratio>('free') // proporção selecionada (livre por padrão)
   const err = ref('')
   /** Monitor desta janela: origem física global e escala (a janela do seletor é uma por monitor). */
   const mon = orgOf(window.location.search)
@@ -63,9 +65,10 @@ export function useRegion() {
     }
     const dx = p.x - from.value.x
     const dy = p.y - from.value.y
-    if (m === 'draw') rect.value = norm(from.value, p)
+    const r = ratioOf(ratio.value)
+    if (m === 'draw') rect.value = drawRatio(from.value, p, r, lim())
     else if (m === 'move') rect.value = shift(org.value, dx, dy, lim())
-    else rect.value = resize(org.value, m, dx, dy, lim())
+    else rect.value = resizeRatio(org.value, m, dx, dy, lim(), r)
   }
 
   function up(): void {
@@ -91,13 +94,21 @@ export function useRegion() {
     void submit(null)
   }
 
-  /** Setas movem 1 px (Shift: 10 px); Alt + setas redimensionam. */
+  /** Troca a proporção e ajusta a seleção atual quando válida. */
+  function setRatio(id: Ratio): void {
+    ratio.value = id
+    if (ok.value) rect.value = fitRatio(css.value, ratioOf(id), lim())
+  }
+
+  /** Setas movem 1 px (Shift: 10 px); Alt + setas redimensionam mantendo a proporção. */
   function nudge(e: KeyboardEvent): void {
     const a = ARROWS[e.key]
     const n = e.shiftKey ? 10 : 1
     const dx = a.x * n
     const dy = a.y * n
-    rect.value = e.altKey ? resize(css.value, 'se', dx, dy, lim()) : shift(css.value, dx, dy, lim())
+    rect.value = e.altKey
+      ? resizeRatio(css.value, 'se', dx, dy, lim(), ratioOf(ratio.value))
+      : shift(css.value, dx, dy, lim())
     e.preventDefault()
   }
 
@@ -111,5 +122,5 @@ export function useRegion() {
   const init = (): void => window.addEventListener('keydown', key)
   const dispose = (): void => window.removeEventListener('keydown', key)
 
-  return { css, ok, shown, tag, err, cur, act, below, down, move, up, go, cancel, key, init, dispose }
+  return { css, ok, shown, tag, ratio, err, cur, act, below, down, move, up, go, cancel, setRatio, key, init, dispose }
 }
