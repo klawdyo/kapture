@@ -55,21 +55,34 @@ fn dev_name(dev: &IMMDevice) -> String {
     }
 }
 
-/// Lê o formato do mix (copiando os campos) e libera o bloco do COM.
-fn read_mix(client: &IAudioClient) -> windows::core::Result<(WAVEFORMATEX, u16)> {
+/// Guarda o ponteiro devolvido por `GetMixFormat` e garante `CoTaskMemFree` ao sair do escopo.
+/// Mantém o bloco completo (`WAVEFORMATEXTENSIBLE`, quando aplicável) vivo até `Initialize`.
+struct MixFmt(*mut WAVEFORMATEX);
+
+impl Drop for MixFmt {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: ponteiro alocado pelo COM em `GetMixFormat`, liberado uma única vez.
+            unsafe { CoTaskMemFree(Some(self.0 as *const _)) };
+        }
+    }
+}
+
+/// Lê o formato do mix (copiando o cabeçalho e o subformato) e mantém o ponteiro original vivo.
+fn read_mix(client: &IAudioClient) -> windows::core::Result<(MixFmt, WAVEFORMATEX, u16)> {
     // SAFETY: `GetMixFormat` devolve um bloco do COM com ao menos um
     // WAVEFORMATEX; com a etiqueta extensível ele é um WAVEFORMATEXTENSIBLE
-    // (lido sem alinhamento, pois a estrutura é `packed`). Liberado uma vez.
+    // (lido sem alinhamento, pois a estrutura é `packed`).
     unsafe {
         let p = client.GetMixFormat()?;
+        let guard = MixFmt(p);
         let f = p.read_unaligned();
         let mut sub = 0u16;
         if f.wFormatTag == cap_core::media::TAG_EXT {
             let x = p as *const WAVEFORMATEXTENSIBLE;
             sub = std::ptr::addr_of!((*x).SubFormat).read_unaligned().data1 as u16;
         }
-        CoTaskMemFree(Some(p as *const _));
-        Ok((f, sub))
+        Ok((guard, f, sub))
     }
 }
 
@@ -110,7 +123,8 @@ impl Reader {
             let client: IAudioClient = dev
                 .Activate(CLSCTX_ALL, None)
                 .map_err(|e| fail("Activate", &name, "?", e))?;
-            let (mix, sub) = read_mix(&client).map_err(|e| fail("GetMixFormat", &name, "?", e))?;
+            let (mix_ptr, mix, sub) =
+                read_mix(&client).map_err(|e| fail("GetMixFormat", &name, "?", e))?;
             let (tag, bits, ch, rate) = (
                 mix.wFormatTag,
                 mix.wBitsPerSample,
@@ -133,9 +147,10 @@ impl Reader {
             } else {
                 0
             };
-            // Buffer de 200 ms (unidades de 100 ns).
+            // Buffer de 200 ms (unidades de 100 ns). Passa o ponteiro completo do `GetMixFormat`
+            // para preservar os campos extras de `WAVEFORMATEXTENSIBLE` (evita E_INVALIDARG).
             client
-                .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2_000_000, 0, &mix, None)
+                .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2_000_000, 0, mix_ptr.0, None)
                 .map_err(|e| fail("Initialize", &name, &fd, e))?;
             let cap: IAudioCaptureClient = client
                 .GetService()

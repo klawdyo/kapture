@@ -7,7 +7,7 @@
 use super::com::{log_err, mf_init, take_pwstr};
 use cap_core::domain::{Dev, Devices};
 use cap_core::ports::Devs;
-use cap_core::{CapErr, Res};
+use cap_core::Res;
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::{
     eCapture, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
@@ -61,6 +61,7 @@ fn cams() -> windows::core::Result<Vec<Dev>> {
 }
 
 /// Microfones ativos (id = ID do endpoint MMDevice).
+/// Falhas em um dispositivo individual são registradas e ignoradas para não derrubar a listagem.
 fn mics() -> windows::core::Result<Vec<Dev>> {
     let mut out = Vec::new();
     // SAFETY: APIs COM padrão; strings alocadas são liberadas em `take_pwstr`.
@@ -68,14 +69,29 @@ fn mics() -> windows::core::Result<Vec<Dev>> {
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let col = en.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
         for i in 0..col.GetCount()? {
-            let d = col.Item(i)?;
-            let id = take_pwstr(d.GetId()?);
-            let store = d.OpenPropertyStore(STGM_READ)?;
-            let mut pv = store.GetValue(&PKEY_Device_FriendlyName)?;
-            let name = PropVariantToStringAlloc(&pv)
-                .map(take_pwstr)
-                .unwrap_or(id.clone());
-            let _ = PropVariantClear(&mut pv);
+            // Se um dispositivo específico falhar ao abrir, ignora e segue para os demais.
+            let Ok(d) = col.Item(i) else { continue };
+            let Ok(raw_id) = d.GetId() else { continue };
+            let id = take_pwstr(raw_id);
+            let name = match d.OpenPropertyStore(STGM_READ) {
+                Ok(store) => match store.GetValue(&PKEY_Device_FriendlyName) {
+                    Ok(mut pv) => {
+                        let n = PropVariantToStringAlloc(&pv)
+                            .map(take_pwstr)
+                            .unwrap_or_else(|_| id.clone());
+                        let _ = PropVariantClear(&mut pv);
+                        n
+                    }
+                    Err(e) => {
+                        log_err("ler nome do microfone (GetValue)", &e);
+                        id.clone()
+                    }
+                },
+                Err(e) => {
+                    log_err("abrir propriedades do microfone (OpenPropertyStore)", &e);
+                    id.clone()
+                }
+            };
             out.push(Dev { id, name });
         }
     }
@@ -85,15 +101,15 @@ fn mics() -> windows::core::Result<Vec<Dev>> {
 impl Devs for WinDevs {
     fn list(&self) -> Res<Devices> {
         mf_init();
-        // Falha ao listar câmeras não impede listar microfones (e vice-versa).
+        // Falha ao listar câmeras ou microfones não impede abrir o app.
         let cams = cams().unwrap_or_else(|e| {
             log_err("listar câmeras (MFEnumDeviceSources)", &e);
             Vec::new()
         });
-        let mics = mics().map_err(|e| {
+        let mics = mics().unwrap_or_else(|e| {
             log_err("listar microfones (MMDevice)", &e);
-            CapErr::from("Não foi possível listar os microfones.")
-        })?;
+            Vec::new()
+        });
         Ok(Devices { cams, mics })
     }
 }

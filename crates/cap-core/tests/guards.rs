@@ -121,7 +121,7 @@ fn selector_capability() {
     );
 }
 
-/// P06: o áudio não usa flags que causam E_INVALIDARG.
+/// P06 / P11: o áudio não usa flags que causam E_INVALIDARG e passa o ponteiro completo do mix.
 #[test]
 fn audio_no_autoconvert() {
     let src = code(&read("src-tauri/src/adapters/win/capture/audio.rs"));
@@ -132,6 +132,11 @@ fn audio_no_autoconvert() {
              nativo e converta em software. Veja docs/specs/MEMORY.md#p06"
         );
     }
+    assert!(
+        !src.contains(", &mix,"),
+        "P11: audio.rs não pode passar &mix (WAVEFORMATEX truncado) para Initialize; passe o \
+         ponteiro completo de GetMixFormat (WAVEFORMATEXTENSIBLE). Veja docs/specs/MEMORY.md#p11"
+    );
 }
 
 /// P09: node_modules/ e target/ nunca são versionados.
