@@ -26,3 +26,5 @@ rustc-ice-*.txt
 node_modules/
 dist/
 coverage/
+logs/
+videos/
