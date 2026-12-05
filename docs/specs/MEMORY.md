@@ -103,6 +103,13 @@ Os guards estáticos (leitura de arquivos do repositório, rodam no Linux do CI)
 - **Correção:** `flex-shrink: 0` nos botões circulares (`src/ui/Btn.vue`), `flex: none` em `.dot`/`.clock` e truncamento de `.pill .err` (`src/windows/ToolbarApp.vue`), estado `saving` ("Salvando…") e botões **Abrir**/**Pasta** após salvar (`src/composables/useToolbar.ts`, `src-tauri/src/commands.rs`), e opção "Ocultar barra" nas Configurações (`src-tauri/src/adapters/events.rs`).
 - **Teste:** `src/windows/windows.test.ts` e `src/composables/composables.test.ts` (100% de cobertura).
 
+<a id="p13"></a>
+## P13 Falha ao criar MP4 (0x80070002) com Acesso a Pastas Controlado
+- **Sintoma:** `Falha ao criar o arquivo MP4 (MFCreateSinkWriterFromURL): HRESULT 0x80070002 (O sistema não pode encontrar o arquivo especificado.)` ao gravar para `C:\Users\<usuário>\Videos`, mesmo com a pasta existindo.
+- **Causa raiz:** o Windows Defender com **Acesso a Pastas Controlado** (`EnableControlledFolderAccess = 1`) bloqueia a escrita em `Videos` para executáveis sem assinatura digital, devolvendo `ERROR_FILE_NOT_FOUND` (`0x80070002`).
+- **Correção:** `WinFs::videos_dir` em `src-tauri/src/adapters/win/fs.rs` testa a criação/remoção de um arquivo `.kapture-probe` em `Videos` e, se bloqueado, registra aviso no log e salva automaticamente em pasta gravável (`videos/` em `--dev`, `%LOCALAPPDATA%\kapture\videos` ou temp). `MfEncoder` em `src-tauri/src/adapters/win/encoder.rs` também registra a etapa exata de falha e cai de hardware para software.
+- **Teste:** sem teste de código no Linux (depende do filtro de ransomware do Windows Defender); coberto pela verificação em Windows real.
+
 ## Não validado em Windows real
 
 Captura, microfone, webcam, gravação em MP4, mica, sombra, `fit_toolbar`, atalho global, ícone embutido no exe sem bundle, CSP e CORS da verificação de atualização. A lista oficial está em [CLAUDE.md](../../CLAUDE.md), seção "O que nunca foi validado em Windows real". Não afirme que funcionam sem teste numa máquina Windows.
