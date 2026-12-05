@@ -30,6 +30,8 @@ pub struct Monitor {
     pub x: i32,
     pub y: i32,
     pub primary: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumb: Option<String>,
 }
 
 /// Janela disponível para captura.
@@ -37,6 +39,8 @@ pub struct Monitor {
 pub struct Win {
     pub id: u32,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumb: Option<String>,
 }
 
 /// Dispositivo de entrada (câmera ou microfone).
@@ -243,10 +247,12 @@ mod tests {
                 x: 0,
                 y: 0,
                 primary: true,
+                thumb: None,
             }],
             wins: vec![Win {
                 id: 9,
                 title: "J".into(),
+                thumb: None,
             }],
         };
         let v = serde_json::to_value(&t).unwrap();

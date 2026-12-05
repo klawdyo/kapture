@@ -7,18 +7,29 @@ mod video;
 
 use super::targets::monitors;
 use super::worker::Worker;
+use crate::adapters::cam::CAM_HWND;
 use crate::lk;
 use crate::logging;
 use audio::Reader;
 use cap_core::domain::{Frame, RecCfg};
 use cap_core::media::{
-    audio_ts_ms, audio_warn, frames_due, has_audio, plan, Mixer, Timeline, SRC_MIC, SRC_SYS,
+    audio_ts_ms, audio_warn, frames_due, has_audio, overlay_circle_bgra, plan, Mixer, Source,
+    Timeline, SRC_MIC, SRC_SYS,
 };
 use cap_core::ports::{Capture, Encoder, MicSink};
 use cap_core::{CapErr, Res};
+use std::ffi::c_void;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use video::Grab;
+use video::{Grab, Img};
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
+    ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
+};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsWindowVisible};
 
 /// Linha do tempo compartilhada entre as threads de captura.
 #[derive(Clone)]
@@ -75,6 +86,110 @@ impl WinCapture {
     }
 }
 
+/// Lê o retângulo visível de uma janela (DWM sem bordas invisíveis, ou GetWindowRect).
+fn win_rect(h: HWND) -> Option<RECT> {
+    let mut r = RECT::default();
+    // SAFETY: ponteiro válido para RECT; fallback para GetWindowRect.
+    unsafe {
+        if DwmGetWindowAttribute(
+            h,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut r as *mut _ as *mut c_void,
+            std::mem::size_of::<RECT>() as u32,
+        )
+        .is_ok()
+        {
+            return Some(r);
+        }
+        GetWindowRect(h, &mut r).ok().map(|_| r)
+    }
+}
+
+/// Compõe o círculo da webcam sobre o quadro de uma captura de janela única.
+/// O WGC de janela captura só o HWND alvo e ignora janelas flutuantes por cima.
+fn composite_cam(win_id: u32, img: &mut Img) {
+    let raw = CAM_HWND.load(Ordering::Relaxed);
+    if raw == 0 {
+        return;
+    }
+    let cam = HWND(raw as *mut c_void);
+    let target = HWND(win_id as usize as *mut c_void);
+    // SAFETY: consulta simples de visibilidade e leitura GDI com liberação garantida.
+    unsafe {
+        if !IsWindowVisible(cam).as_bool() {
+            return;
+        }
+        let (Some(wr), Some(cr)) = (
+            win_rect(target),
+            GetWindowRect(cam, &mut RECT::default()).ok().map(|_| {
+                let mut r = RECT::default();
+                let _ = GetWindowRect(cam, &mut r);
+                r
+            }),
+        ) else {
+            return;
+        };
+        let side = (cr.right - cr.left).min(cr.bottom - cr.top);
+        if side < 16 {
+            return;
+        }
+        let ox = cr.left - wr.left;
+        let oy = cr.top - wr.top;
+        // Se a webcam estiver totalmente fora da janela gravada, não há o que compor.
+        if ox + side <= 0 || oy + side <= 0 || ox >= img.w as i32 || oy >= img.h as i32 {
+            return;
+        }
+        let sdc = GetDC(None);
+        if sdc.is_invalid() {
+            return;
+        }
+        let mdc = CreateCompatibleDC(Some(sdc));
+        if mdc.is_invalid() {
+            ReleaseDC(None, sdc);
+            return;
+        }
+        let bmp = CreateCompatibleBitmap(sdc, side, side);
+        if bmp.is_invalid() {
+            let _ = DeleteDC(mdc);
+            ReleaseDC(None, sdc);
+            return;
+        }
+        let old = SelectObject(mdc, bmp.into());
+        let ok = BitBlt(mdc, 0, 0, side, side, Some(sdc), cr.left, cr.top, SRCCOPY).is_ok();
+        if ok {
+            let mut bi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: side,
+                    biHeight: -side,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut buf = vec![0u8; (side * side * 4) as usize];
+            if GetDIBits(
+                mdc,
+                bmp,
+                0,
+                side as u32,
+                Some(buf.as_mut_ptr() as *mut _),
+                &mut bi,
+                DIB_RGB_COLORS,
+            ) > 0
+            {
+                overlay_circle_bgra(&mut img.data, img.w, img.h, &buf, side as u32, ox, oy);
+            }
+        }
+        let _ = SelectObject(mdc, old);
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(mdc);
+        ReleaseDC(None, sdc);
+    }
+}
+
 /// Inicia a thread de vídeo: um quadro por período, repetindo o último
 /// quando a tela não muda (FPS constante).
 fn start_video(cfg: &RecCfg, clk: Clk, sink: Arc<dyn Encoder>) -> Res<Worker> {
@@ -86,6 +201,10 @@ fn start_video(cfg: &RecCfg, clk: Clk, sink: Arc<dyn Encoder>) -> Res<Worker> {
     })?;
     logging::get().info(&format!("captura: plano {pl:?}, {} fps", cfg.fps));
     let period = Duration::from_micros(1_000_000 / cfg.fps.max(1) as u64);
+    let win_id = match pl.src {
+        Source::Window(id) => Some(id),
+        Source::Monitor(_) => None,
+    };
     Worker::start(
         period,
         move || Grab::new(pl.src, pl.crop),
@@ -95,7 +214,10 @@ fn start_video(cfg: &RecCfg, clk: Clk, sink: Arc<dyn Encoder>) -> Res<Worker> {
                 return;
             }
             let img = lk(&g.latest).clone();
-            if let Some(i) = img {
+            if let Some(mut i) = img {
+                if let Some(id) = win_id {
+                    composite_cam(id, &mut i);
+                }
                 // Erros de escrita são reportados no `finish` do encoder.
                 let _ = sink.write_video(&Frame {
                     w: i.w,

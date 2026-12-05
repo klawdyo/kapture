@@ -426,6 +426,7 @@ mod tests {
                     x: 0,
                     y: 0,
                     primary: true,
+                    thumb: None,
                 }],
                 wins: vec![],
             },

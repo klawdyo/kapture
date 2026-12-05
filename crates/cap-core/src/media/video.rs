@@ -126,6 +126,129 @@ pub fn rel_region(r: &Region, m: &Monitor) -> Region {
     }
 }
 
+/// Codifica bytes em Base64 padrão (sem dependências externas).
+fn b64(raw: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(raw.len().div_ceil(3) * 4);
+    for c in raw.chunks(3) {
+        let a = c[0] as u32;
+        let b = if c.len() > 1 { c[1] as u32 } else { 0 };
+        let d = if c.len() > 2 { c[2] as u32 } else { 0 };
+        let n = (a << 16) | (b << 8) | d;
+        out.push(T[((n >> 18) & 63) as usize] as char);
+        out.push(T[((n >> 12) & 63) as usize] as char);
+        out.push(if c.len() > 1 {
+            T[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if c.len() > 2 {
+            T[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Converte uma miniatura BGRA (`w x h`, de cima para baixo) em `data:image/bmp;base64,...`.
+pub fn bgra_to_bmp_url(bgra: &[u8], w: u32, h: u32) -> String {
+    let stride = ((w * 3) + 3) & !3;
+    let img_sz = stride * h;
+    let file_sz = 54 + img_sz;
+    let mut bmp = Vec::with_capacity(file_sz as usize);
+    // Cabeçalho BITMAPFILEHEADER (14 bytes).
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&file_sz.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&54u32.to_le_bytes());
+    // Cabeçalho BITMAPINFOHEADER (40 bytes); altura negativa = de cima para baixo.
+    bmp.extend_from_slice(&40u32.to_le_bytes());
+    bmp.extend_from_slice(&(w as i32).to_le_bytes());
+    bmp.extend_from_slice(&(-(h as i32)).to_le_bytes());
+    bmp.extend_from_slice(&1u16.to_le_bytes());
+    bmp.extend_from_slice(&24u16.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&img_sz.to_le_bytes());
+    bmp.extend_from_slice(&[0u8; 16]);
+    let pad = (stride - w * 3) as usize;
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let i = (y * w as usize + x) * 4;
+            bmp.push(bgra[i]);
+            bmp.push(bgra[i + 1]);
+            bmp.push(bgra[i + 2]);
+        }
+        bmp.resize(bmp.len() + pad, 0);
+    }
+    format!("data:image/bmp;base64,{}", b64(&bmp))
+}
+
+/// Redimensiona um quadro BGRA (`w x h`) para `tw x th` e devolve `data:image/bmp;base64,...`.
+pub fn thumb_bgra(bgra: &[u8], w: u32, h: u32, tw: u32, th: u32) -> Option<String> {
+    if w == 0 || h == 0 || tw == 0 || th == 0 || bgra.len() < (w * h * 4) as usize {
+        return None;
+    }
+    let mut out = vec![0u8; (tw * th * 4) as usize];
+    for y in 0..th {
+        let sy = (y * h / th) as usize;
+        for x in 0..tw {
+            let sx = (x * w / tw) as usize;
+            let si = (sy * w as usize + sx) * 4;
+            let di = (y as usize * tw as usize + x as usize) * 4;
+            out[di..di + 4].copy_from_slice(&bgra[si..si + 4]);
+        }
+    }
+    Some(bgra_to_bmp_url(&out, tw, th))
+}
+
+/// Sobrepõe uma miniatura quadrada BGRA (`side x side`) como círculo com borda branca
+/// sobre o quadro `dst` (`dw x dh`) na posição relativa `(ox, oy)`.
+/// Usado na captura de janela única (WGC não inclui janelas flutuantes como a webcam).
+pub fn overlay_circle_bgra(
+    dst: &mut [u8],
+    dw: u32,
+    dh: u32,
+    src: &[u8],
+    side: u32,
+    ox: i32,
+    oy: i32,
+) {
+    if side < 16 || src.len() < (side * side * 4) as usize || dst.len() < (dw * dh * 4) as usize {
+        return;
+    }
+    let half = side as f32 / 2.0;
+    // Desconta a folga transparente (~14 px) da sombra ao redor do círculo.
+    let rad = (half - 14.0).max(4.0);
+    let r2 = rad * rad;
+    let in2 = (rad - 2.0).max(0.0).powi(2);
+    let y0 = 0.max(-oy);
+    let y1 = (side as i32).min(dh as i32 - oy);
+    let x0 = 0.max(-ox);
+    let x1 = (side as i32).min(dw as i32 - ox);
+    for sy in y0..y1 {
+        let dy = sy as f32 + 0.5 - half;
+        let dy2 = dy * dy;
+        let dst_y = (oy + sy) as usize * dw as usize;
+        let src_y = sy as usize * side as usize;
+        for sx in x0..x1 {
+            let dx = sx as f32 + 0.5 - half;
+            let d2 = dx * dx + dy2;
+            if d2 > r2 {
+                continue;
+            }
+            let di = (dst_y + (ox + sx) as usize) * 4;
+            if d2 >= in2 {
+                // Borda branca fina (BGRA).
+                dst[di..di + 4].copy_from_slice(&[255, 255, 255, 255]);
+            } else {
+                let si = (src_y + sx as usize) * 4;
+                dst[di..di + 4].copy_from_slice(&src[si..si + 4]);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,7 +262,32 @@ mod tests {
             x,
             y,
             primary,
+            thumb: None,
         }
+    }
+
+    #[test]
+    fn miniatura_bmp_base64() {
+        // 1x1 pixel (B=10, G=20, R=30, A=255) com padding de 1 byte na linha (3 -> 4).
+        let u1 = bgra_to_bmp_url(&[10, 20, 30, 255], 1, 1);
+        assert!(u1.starts_with("data:image/bmp;base64,Qk0"));
+        // 2x1 pixels cobre resto de base64 diferente (sem padding e com '=').
+        let u2 = bgra_to_bmp_url(&[1, 2, 3, 255, 4, 5, 6, 255], 2, 1);
+        assert!(u2.starts_with("data:image/bmp;base64,Qk0"));
+        assert!(thumb_bgra(&[], 0, 1, 2, 2).is_none());
+        assert!(thumb_bgra(&[0; 4], 2, 2, 2, 2).is_none());
+        let u3 = thumb_bgra(&[10, 20, 30, 255, 40, 50, 60, 255], 2, 1, 2, 2).unwrap();
+        assert!(u3.starts_with("data:image/bmp;base64,Qk"));
+        // Sobreposição circular da webcam sobre um quadro 30x30.
+        let mut dst = vec![0u8; 30 * 30 * 4];
+        let src = vec![99u8; 20 * 20 * 4];
+        overlay_circle_bgra(&mut dst, 30, 30, &src, 20, 5, 5);
+        // Centro do círculo (15, 15) recebeu a cor da câmera (99).
+        assert_eq!(dst[(15 * 30 + 15) * 4], 99);
+        // Canto fora do círculo (5, 5) continua 0.
+        assert_eq!(dst[(5 * 30 + 5) * 4], 0);
+        // Entrada inválida não entra em pânico.
+        overlay_circle_bgra(&mut dst, 30, 30, &[], 10, 0, 0);
     }
 
     /// Quadro BGRA sintético em que cada pixel guarda seu índice no canal B.
