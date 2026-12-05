@@ -10,7 +10,7 @@ import {
   big, cursor, drawRatio, fitRatio, HANDLES, hit, label, MIN, norm, org, phys, pin, ratioOf, RATIOS, resize,
   resizeRatio, room, shift,
 } from './rect'
-import { BAR, barSize, CFG, COUNT, DONE, fit, PICK_BASE_H, PICK_MAX_ROWS, PICK_ROW_H, PICK_W, PILL } from './size'
+import { BAR, barSize, CAM_MAX, CAM_MIN, CFG, COUNT, DONE, fit, PICK_BASE_H, PICK_MAX_ROWS, PICK_ROW_H, PICK_W, PILL, zoomCam } from './size'
 import { fmt } from './time'
 
 describe('rect: alças, mover e redimensionar', () => {
@@ -251,6 +251,11 @@ describe('barSize e fsm', () => {
     expect(barSize('pick', 3)).toEqual({ w: PICK_W, h: PICK_BASE_H + PICK_ROW_H })
     expect(barSize('pick', 4)).toEqual({ w: PICK_W, h: PICK_BASE_H + 2 * PICK_ROW_H })
     expect(barSize('pick', 20)).toEqual({ w: PICK_W, h: PICK_BASE_H + PICK_MAX_ROWS * PICK_ROW_H })
+    expect(zoomCam(240, 0)).toBe(240)
+    expect(zoomCam(240, -100)).toBe(264)
+    expect(zoomCam(240, 100)).toBe(216)
+    expect(zoomCam(CAM_MIN, 100)).toBe(CAM_MIN)
+    expect(zoomCam(CAM_MAX, -100)).toBe(CAM_MAX)
   })
   it('máquina de estados garante transições válidas', () => {
     expect(step('home', 'OPEN_CFG')).toBe('cfg')

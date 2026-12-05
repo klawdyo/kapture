@@ -9,7 +9,7 @@ export function useWebcam() {
   const { backend: b, media } = ports()
   const stream = shallowRef<MediaStream | null>(null)
   const err = ref('')
-  const side = ref(window.innerWidth || 240)
+  const side = ref(window.innerWidth)
   let off: Off = () => {}
 
   async function init(): Promise<void> {
@@ -23,8 +23,7 @@ export function useWebcam() {
       b.logUi('error', `[webcam] getUserMedia falhou (dev=${dev ?? 'padrão'}): ${detail(e)}`).catch(() => {})
     }
     off = await b.onResize((w, h) => {
-      const dpr = window.devicePixelRatio || 1
-      side.value = Math.round(Math.max(w, h) / dpr)
+      side.value = Math.round(Math.max(w, h) / window.devicePixelRatio)
       const s = fit(w, h)
       if (s !== null) void b.fitSquare(s)
     })
@@ -35,8 +34,7 @@ export function useWebcam() {
     const next = zoomCam(side.value, deltaY)
     if (next === side.value) return
     side.value = next
-    const dpr = window.devicePixelRatio || 1
-    void b.fitSquare(Math.round(next * dpr))
+    void b.fitSquare(Math.round(next * window.devicePixelRatio))
   }
 
   /** Libera a câmera e a assinatura de redimensionamento. */

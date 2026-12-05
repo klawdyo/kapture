@@ -113,6 +113,11 @@ describe('useToolbar', () => {
     await t.chooseMode('area')
     expect(b.calls.some((c) => c[0] === 'start')).toBe(false)
     expect(t.view.value).toBe('pick')
+    expect(t.mode.value).toBe('screen')
+    // se já estava em área e cancela, também desmarca para tela
+    t.mode.value = 'area'
+    await t.chooseMode('area')
+    expect(t.mode.value).toBe('screen')
     b.region = { x: 1, y: 2, w: 30, h: 40 }
     await t.chooseMode('area')
     expect((b.calls.find((c) => c[0] === 'start')![1] as { region: unknown }).region).toEqual(b.region)
@@ -244,6 +249,10 @@ describe('useWebcam', () => {
     b.emit('resize', 100, 160)
     await flush()
     expect(b.calls.filter((c) => c[0] === 'fitSquare')).toEqual([['fitSquare', 160]])
+    w.zoom(0) // delta 0: não redimensiona
+    w.zoom(-100) // scroll para cima: aumenta
+    w.zoom(100) // scroll para baixo: diminui
+    expect(b.calls.filter((c) => c[0] === 'fitSquare').length).toBe(3)
     w.dispose()
     expect(m.stopped).toBe(1)
     expect(b.subs('resize')).toBe(0)

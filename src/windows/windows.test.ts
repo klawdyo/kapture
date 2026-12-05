@@ -67,10 +67,10 @@ describe('ToolbarApp', () => {
     await w.find('button[title="Atualizar miniaturas"]').trigger('click')
     await flushPromises()
     expect(w.find('.tph').text()).toBe('Janela')
-    // escolhe Área e cancela no seletor: mantém Área selecionada
+    // escolhe Área e cancela no seletor: desmarca Área e volta para o modo anterior (Janela)
     await w.find('button[title="Selecionar uma área da tela"]').trigger('click')
     await flushPromises()
-    expect(w.find('.mcard.on').text()).toBe('Área')
+    expect(w.find('.mcard.on').text()).toBe('Janela')
     // volta para Tela (também testa placeholder sem thumb em Tela) -> seleciona e clica Continuar
     b.tg = { monitors: [{ id: 1, name: 'Tela 1', w: 1920, h: 1080, x: 0, y: 0, primary: true }], wins: [{ id: 9, title: 'Editor', thumb: 'data:image/bmp;base64,AA==' }] }
     await w.find('button[title="Gravar uma tela inteira"]').trigger('click')
@@ -171,6 +171,8 @@ describe('WebcamApp', () => {
     const w = mount(WebcamApp)
     await flushPromises()
     expect(w.find('video').exists()).toBe(true)
+    await w.find('.cam').trigger('wheel', { deltaY: -100 })
+    expect(b.calls.some((c) => c[0] === 'fitSquare')).toBe(true)
     expect(w.find('.err').exists()).toBe(false)
     expect(w.find('[data-tauri-drag-region]').exists()).toBe(true)
     w.unmount()
