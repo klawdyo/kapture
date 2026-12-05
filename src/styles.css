@@ -6,7 +6,8 @@
   --mut: #b4bfd0; /* contraste AA sobre o painel */
   --hov: rgba(255, 255, 255, 0.12);
   --fld: rgba(255, 255, 255, 0.09);
-  --ok: #22c55e;
+  --sel-bg: rgba(239, 68, 68, 0.18);
+  --sel-bd: rgba(239, 68, 68, 0.78);
   --red: #ef4444;
   --red2: #dc2626;
   --brand: #f93847; /* vermelho da bolinha da logo: só para o texto do nome kapture */
