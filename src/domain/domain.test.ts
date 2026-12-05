@@ -3,13 +3,14 @@ import { describe, expect, it } from 'vitest'
 import { buildCfg, FPS, targetOpts } from './cfg'
 import { pickCam } from './cam'
 import { detail, msg } from './err'
+import { fmtBytes, splitPath, step } from './fsm'
 import { fmtError, fmtReject, fmtVue } from './log'
 import { idle, isActive, isPaused } from './rec'
 import {
   big, cursor, drawRatio, fitRatio, HANDLES, hit, label, MIN, norm, org, phys, pin, ratioOf, RATIOS, resize,
   resizeRatio, room, shift,
 } from './rect'
-import { BAR, barSize, EXTRA_H, fit, PILL } from './size'
+import { BAR, barSize, CFG, COUNT, DONE, fit, PICK_BASE_H, PICK_MAX_ROWS, PICK_ROW_H, PICK_W, PILL } from './size'
 import { fmt } from './time'
 
 describe('rect: alças, mover e redimensionar', () => {
@@ -160,10 +161,13 @@ describe('cfg', () => {
   it('opções de alvo por modo', () => {
     const t = {
       monitors: [{ id: 1, name: 'Tela 1', w: 1920, h: 1080, x: 0, y: 0, primary: true }],
-      wins: [{ id: 9, title: 'Bloco de notas' }],
+      wins: [{ id: 9, title: 'Bloco de notas' }, { id: 10, title: 'Editor', thumb: 'data:image/bmp;base64,AA==' }],
     }
     expect(targetOpts('screen', t)).toEqual([{ value: '1', label: 'Tela 1 (1920×1080)' }])
-    expect(targetOpts('window', t)).toEqual([{ value: '9', label: 'Bloco de notas' }])
+    expect(targetOpts('window', t)).toEqual([
+      { value: '9', label: 'Bloco de notas' },
+      { value: '10', label: 'Editor', thumb: 'data:image/bmp;base64,AA==' },
+    ])
     expect(targetOpts('area', t)).toEqual([])
   })
 })
@@ -236,11 +240,45 @@ describe('erros no log', () => {
   })
 })
 
-describe('barSize', () => {
+describe('barSize e fsm', () => {
   it('escolhe o tamanho da barra', () => {
-    expect(barSize(false, false)).toEqual(BAR)
-    expect(barSize(false, true)).toEqual({ w: BAR.w, h: BAR.h + EXTRA_H })
-    expect(barSize(true, true)).toEqual(PILL)
+    expect(barSize('home')).toEqual(BAR)
+    expect(barSize('cfg')).toEqual(CFG)
+    expect(barSize('countdown')).toEqual(COUNT)
+    expect(barSize('pill')).toEqual(PILL)
+    expect(barSize('done')).toEqual(DONE)
+    expect(barSize('pick', 0)).toEqual({ w: PICK_W, h: PICK_BASE_H + PICK_ROW_H })
+    expect(barSize('pick', 3)).toEqual({ w: PICK_W, h: PICK_BASE_H + PICK_ROW_H })
+    expect(barSize('pick', 4)).toEqual({ w: PICK_W, h: PICK_BASE_H + 2 * PICK_ROW_H })
+    expect(barSize('pick', 20)).toEqual({ w: PICK_W, h: PICK_BASE_H + PICK_MAX_ROWS * PICK_ROW_H })
+  })
+  it('máquina de estados garante transições válidas', () => {
+    expect(step('home', 'OPEN_CFG')).toBe('cfg')
+    expect(step('cfg', 'OPEN_CFG')).toBe('home')
+    expect(step('done', 'OPEN_CFG')).toBe('cfg')
+    expect(step('pill', 'OPEN_CFG')).toBe('pill')
+    expect(step('home', 'OPEN_PICK')).toBe('pick')
+    expect(step('done', 'OPEN_PICK')).toBe('pick')
+    expect(step('cfg', 'OPEN_PICK')).toBe('pick')
+    expect(step('pill', 'OPEN_PICK')).toBe('pill')
+    expect(step('pick', 'START_COUNT')).toBe('countdown')
+    expect(step('pill', 'START_COUNT')).toBe('pill')
+    expect(step('countdown', 'START_REC')).toBe('pill')
+    expect(step('pill', 'FINISH_REC')).toBe('done')
+    expect(step('home', 'FINISH_REC')).toBe('home')
+    expect(step('pill', 'REC_IDLE')).toBe('home')
+    expect(step('done', 'REC_IDLE')).toBe('done')
+    expect(step('done', 'BACK')).toBe('home')
+    expect(step('pill', 'BACK')).toBe('pill')
+  })
+  it('splitPath e fmtBytes formatam metadados', () => {
+    expect(splitPath('C:\\Videos\\aula.mp4')).toEqual({ stem: 'aula', ext: 'MP4' })
+    expect(splitPath('/tmp/demo.mkv')).toEqual({ stem: 'demo', ext: 'MKV' })
+    expect(splitPath('sem_ext')).toEqual({ stem: 'sem_ext', ext: 'MP4' })
+    expect(fmtBytes(512)).toBe('512 B')
+    expect(fmtBytes(1500)).toBe('1 KB')
+    expect(fmtBytes(4_404_019)).toBe('4,2 MB')
+    expect(fmtBytes(2_147_483_648)).toBe('2,00 GB')
   })
 })
 

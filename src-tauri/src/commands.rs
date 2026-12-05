@@ -3,19 +3,30 @@
 //! em português (contrato).
 
 use crate::adapters::TauriEvents;
-use cap_core::app::{CamCtl, Lister, MicMeter, Recorder, RegionPick, Update, UrlOpen};
-use cap_core::domain::{Devices, RecCfg, RecState, Region, Targets};
+use cap_core::app::{CamCtl, Lister, LoggedEnc, MicMeter, Recorder, RegionPick, Update, UrlOpen};
+use cap_core::domain::{rename_mp4, Devices, RecCfg, RecState, Region, Targets};
 use cap_core::log::{log_ipc, log_ipc_err, log_ui as ui_line};
 use cap_core::media::PickChan;
 use cap_core::ports::Log;
 use cap_core::Res;
+use serde::Serialize;
 use std::sync::Arc;
 use std::time::Instant;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
+
+/// Metadados do vídeo salvo devolvidos à tela de detalhes.
+#[derive(Debug, Clone, Serialize)]
+pub struct SavedInfo {
+    pub path: String,
+    pub bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumb: Option<String>,
+}
 
 /// Raiz de composição entregue aos comandos (`app.manage`).
 pub struct Core {
     pub rec: Arc<Recorder>,
+    pub enc: Arc<LoggedEnc>,
     pub lister: Lister,
     pub cam: CamCtl,
     pub pick: RegionPick,
@@ -53,8 +64,17 @@ where
 }
 
 #[tauri::command]
-pub async fn list_targets(st: St<'_>) -> Result<Targets, String> {
-    blk(st, "list_targets", |c| c.lister.targets()).await
+pub async fn list_targets(st: St<'_>, app: AppHandle) -> Result<Targets, String> {
+    // Oculta a barra apenas da captura (sem piscar na tela) durante o print das miniaturas.
+    let bar = app.get_webview_window("toolbar");
+    if let Some(w) = &bar {
+        let _ = w.set_content_protected(true);
+    }
+    let r = blk(st, "list_targets", |c| c.lister.targets()).await;
+    if let Some(w) = &bar {
+        let _ = w.set_content_protected(false);
+    }
+    r
 }
 
 #[tauri::command]
@@ -213,5 +233,41 @@ pub fn open_saved(st: St<'_>, path: String, folder: bool) -> Result<(), String> 
     .map(|_| ())
     .map_err(|e| format!("Não foi possível abrir o arquivo: {e}"));
     log_ipc_err(&*st.log, "open_saved", &r);
+    r
+}
+
+/// Devolve tamanho em bytes e miniatura da última gravação salva.
+#[tauri::command]
+pub fn saved_info(st: St<'_>, path: String) -> Result<SavedInfo, String> {
+    let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    Ok(SavedInfo {
+        path,
+        bytes,
+        thumb: st.enc.last_thumb(),
+    })
+}
+
+/// Renomeia o vídeo MP4 salvo mantendo a extensão `.mp4` na mesma pasta.
+#[tauri::command]
+pub fn rename_saved(st: St<'_>, path: String, name: String) -> Result<String, String> {
+    let p = std::path::Path::new(&path);
+    let ok_ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("mp4"));
+    if !ok_ext || !p.is_file() {
+        return Err("Arquivo de gravação não encontrado.".to_string());
+    }
+    let next = rename_mp4(&path, &name).map_err(|e| e.0)?;
+    if next.eq_ignore_ascii_case(&path) {
+        return Ok(path);
+    }
+    if std::path::Path::new(&next).exists() {
+        return Err("Já existe um arquivo com esse nome.".to_string());
+    }
+    let r = std::fs::rename(&path, &next)
+        .map(|_| next)
+        .map_err(|e| format!("Não foi possível renomear o arquivo: {e}"));
+    log_ipc_err(&*st.log, "rename_saved", &r);
     r
 }

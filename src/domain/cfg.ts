@@ -26,8 +26,18 @@ export function buildCfg(i: CfgIn): RecCfg {
 /** Opções do seletor de alvo conforme o modo (área não tem alvo). */
 export function targetOpts(mode: Mode, t: Targets): Opt[] {
   if (mode === 'screen') {
-    return t.monitors.map((m) => ({ value: String(m.id), label: `${m.name} (${m.w}×${m.h})` }))
+    return t.monitors.map((m) => ({
+      value: String(m.id),
+      label: `${m.name} (${m.w}×${m.h})`,
+      ...(m.thumb ? { thumb: m.thumb } : {}),
+    }))
   }
-  if (mode === 'window') return t.wins.map((w) => ({ value: String(w.id), label: w.title }))
+  if (mode === 'window') {
+    return t.wins.map((w) => ({
+      value: String(w.id),
+      label: w.title,
+      ...(w.thumb ? { thumb: w.thumb } : {}),
+    }))
+  }
   return []
 }

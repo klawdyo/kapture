@@ -5,9 +5,9 @@ export interface Region { x: number; y: number; w: number; h: number }
 /** Modo de captura. */
 export type Mode = 'screen' | 'window' | 'area'
 /** Monitor disponível. */
-export interface Monitor { id: number; name: string; w: number; h: number; x: number; y: number; primary: boolean }
+export interface Monitor { id: number; name: string; w: number; h: number; x: number; y: number; primary: boolean; thumb?: string }
 /** Janela capturável. */
-export interface Win { id: number; title: string }
+export interface Win { id: number; title: string; thumb?: string }
 /** Alvos de captura. */
 export interface Targets { monitors: Monitor[]; wins: Win[] }
 /** Dispositivo de mídia (câmera ou microfone). */
@@ -28,8 +28,10 @@ export interface RecCfg {
 export type RecKind = 'idle' | 'rec' | 'paused'
 /** Estado da gravação + segundos decorridos. */
 export interface RecState { state: RecKind; secs: number }
-/** Opção genérica de lista (valor + rótulo). */
-export interface Opt { value: string; label: string }
+/** Opção genérica de lista (valor + rótulo + miniatura opcional). */
+export interface Opt { value: string; label: string; thumb?: string }
+/** Metadados do vídeo salvo devolvidos pelo backend. */
+export interface SavedInfo { path: string; bytes: number; thumb?: string }
 /** Atualização disponível: versão nova (sem 'v') e página do release. */
 export interface Upd { version: string; url: string }
 /** Estado do ciclo de atualização do backend (evento `update-state`). */

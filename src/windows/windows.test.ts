@@ -14,7 +14,7 @@ beforeEach(() => {
   b = new FakeBackend()
   m = new FakeMedia()
   b.tg = {
-    monitors: [{ id: 1, name: 'Tela 1', w: 1920, h: 1080, x: 0, y: 0, primary: true }],
+    monitors: [{ id: 1, name: 'Tela 1', w: 1920, h: 1080, x: 0, y: 0, primary: true, thumb: 'data:image/bmp;base64,AA==' }],
     wins: [],
   }
   b.dv = { cams: [{ id: 'c1', name: 'Cam' }], mics: [{ id: 'm1', name: 'Mic' }] }
@@ -22,14 +22,14 @@ beforeEach(() => {
 })
 
 describe('ToolbarApp', () => {
-  it('fluxo completo: configurar, gravar, pausar, parar', async () => {
+  it('fluxo completo: menu de configurações, escolha de modo/alvo, gravar e parar', async () => {
     const w = mount(ToolbarApp)
     await flushPromises()
-    expect(w.find('.tgt').exists()).toBe(false) // um monitor: sem linha de alvo
-    // painel de configurações
+    // abre o menu de configurações (substitui a barra, sem rodapé)
     await w.find('button[title="Configurações"]').trigger('click')
     await flushPromises()
-    expect(b.calls.find((c) => c[0] === 'fitBar')![1]).toEqual({ w: 720, h: 184 })
+    expect(b.calls.find((c) => c[0] === 'fitBar')![1]).toEqual({ w: 420, h: 292 })
+    expect(w.find('button[title="Gravar"]').exists()).toBe(false)
     await w.find('button[title="Áudio do sistema"]').trigger('click')
     await w.find('button[title*="Contagem"]').trigger('click') // desliga contagem de 3s para gravar direto
     const logs = w.find('button[title="Abrir pasta de logs"]')
@@ -37,20 +37,47 @@ describe('ToolbarApp', () => {
     await logs.trigger('click')
     expect(b.calls.some((c) => c[0] === 'openLogs')).toBe(true)
     await w.find('select[aria-label="Quadros por segundo"]').setValue('60')
-    // câmera e mic
+    await w.find('button[title*="Ocultar barra"]').trigger('click')
+    expect(b.calls).toContainEqual(['setShield', false])
+    // volta à tela inicial
+    await w.find('button[title="Voltar"]').trigger('click')
+    await flushPromises()
+    // câmera e mic na tela inicial
     await w.find('select[aria-label="Sem câmera"]').setValue('c1')
     await w.find('select[aria-label="Sem microfone"]').setValue('m1')
     b.emit('mic', 0.9)
-    // clica em Gravar: abre escolha de modo e alvo
+    // clica em Gravar: oculta a tela inicial e mostra preparação (Tela/Janela/Área + miniaturas + dispositivos)
     await w.find('button[title="Gravar"]').trigger('click')
-    expect(w.find('select[aria-label="Alvo"]').exists()).toBe(true)
-    await w.find('select[aria-label="Alvo"]').setValue('1')
-    // área não tem seletor de alvo
-    await w.findAll('.seg button')[2].trigger('click')
-    expect(w.find('select[aria-label="Alvo"]').exists()).toBe(false)
-    await w.findAll('.seg button')[0].trigger('click')
-    // começa a gravação
-    await w.find('button[title="Começar gravação"]').trigger('click')
+    await flushPromises()
+    expect(w.find('button[title="Gravar"]').exists()).toBe(false)
+    expect(w.findAll('.mcard').length).toBe(3)
+    expect(w.find('.mcard.on').text()).toBe('Tela')
+    expect(w.find('.timg').exists()).toBe(true)
+    // ajusta áudio do sistema e dispositivos na tela de preparação
+    await w.find('button[title="Áudio do sistema"]').trigger('click')
+    await w.find('button[title="Áudio do sistema"]').trigger('click')
+    await w.find('select[aria-label="Sem câmera"]').setValue('')
+    await w.find('select[aria-label="Sem microfone"]').setValue('m1')
+    // escolhe Janela (sem janelas disponíveis) -> mostra aviso vazio, atualiza com janela sem miniatura (placeholder)
+    await w.find('button[title="Gravar uma janela específica"]').trigger('click')
+    await flushPromises()
+    expect(w.find('.mcard.on').text()).toBe('Janela')
+    expect(w.find('.empty').exists()).toBe(true)
+    b.tg = { ...b.tg, wins: [{ id: 9, title: 'Editor' }] }
+    await w.find('button[title="Atualizar miniaturas"]').trigger('click')
+    await flushPromises()
+    expect(w.find('.tph').text()).toBe('Janela')
+    // escolhe Área e cancela no seletor: mantém Área selecionada
+    await w.find('button[title="Selecionar uma área da tela"]').trigger('click')
+    await flushPromises()
+    expect(w.find('.mcard.on').text()).toBe('Área')
+    // volta para Tela (também testa placeholder sem thumb em Tela) -> seleciona e clica Continuar
+    b.tg = { monitors: [{ id: 1, name: 'Tela 1', w: 1920, h: 1080, x: 0, y: 0, primary: true }], wins: [{ id: 9, title: 'Editor', thumb: 'data:image/bmp;base64,AA==' }] }
+    await w.find('button[title="Gravar uma tela inteira"]').trigger('click')
+    await flushPromises()
+    expect(w.find('.tph').text()).toBe('Tela')
+    await w.find('.tcard').trigger('click')
+    await w.find('button[title="Iniciar gravação"]').trigger('click')
     await flushPromises()
     expect(w.find('.clock').text()).toBe('00:00')
     expect(b.calls.filter((c) => c[0] === 'fitBar').at(-1)![1]).toEqual({ w: 170, h: 48 }) // pílula
@@ -73,37 +100,63 @@ describe('ToolbarApp', () => {
     b.st = { state: 'idle', secs: 0 }
     resolveStop(b.path)
     await flushPromises()
-    expect(w.find('.ok').exists()).toBe(true)
+    // tela de detalhes pós-gravação: miniatura, metadados, renomear, abrir, gravar de novo e voltar
+    expect(w.find('.done-body').exists()).toBe(true)
+    expect(w.find('.dthumb img').exists()).toBe(true)
+    await w.find('input[aria-label="Nome do arquivo"]').setValue('meu-video')
+    await w.find('button[title="Salvar novo nome"]').trigger('click')
+    await flushPromises()
+    expect(b.calls).toContainEqual(['renameSaved', { path: 'C:\\Videos\\kapture.mp4', name: 'meu-video' }])
     // abrir vídeo e pasta
     await w.find('button[title="Abrir vídeo"]').trigger('click')
     await w.find('button[title="Abrir pasta do vídeo"]').trigger('click')
     expect(b.calls).toContainEqual(['openSaved', { path: b.path, folder: false }])
     expect(b.calls).toContainEqual(['openSaved', { path: b.path, folder: true }])
-    // configurações: abre painel e alterna proteção de captura
-    await w.find('button[title="Configurações"]').trigger('click')
-    await w.find('button[title*="Ocultar barra"]').trigger('click')
-    expect(b.calls).toContainEqual(['setShield', false])
+    // gravar de novo vai para preparação; voltar ao início fecha os detalhes
+    await w.find('button[title="Gravar novamente"]').trigger('click')
+    await flushPromises()
+    expect(w.findAll('.mcard').length).toBe(3)
+    await w.find('button[title="Voltar"]').trigger('click')
+    await flushPromises()
+    // testa também done sem miniatura (placeholder MP4) e botão Voltar ao início
+    b.savedThumb = undefined
+    await w.find('button[title="Gravar"]').trigger('click')
+    await flushPromises()
+    await w.find('button[title="Iniciar gravação"]').trigger('click')
+    await flushPromises()
+    b.stop = async () => { b.st = { state: 'idle', secs: 0 }; return b.path }
+    await w.find('button[title="Parar"]').trigger('click')
+    await flushPromises()
+    expect(w.find('.dthumb .tph').text()).toBe('MP4')
+    await w.find('input[aria-label="Nome do arquivo"]').trigger('keydown.enter')
+    await flushPromises()
+    await w.find('button[title="Voltar ao início"]').trigger('click')
+    await flushPromises()
+    expect(w.find('.done-body').exists()).toBe(false)
     // minimizar e fechar
     await w.find('button[title="Minimizar"]').trigger('click')
     await w.find('button[title="Fechar"]').trigger('click')
     expect(b.calls.map((c) => c[0])).toEqual(expect.arrayContaining(['minimize', 'close']))
     expect(w.find('[data-tauri-drag-region]').exists()).toBe(true)
     // erro ao iniciar gravação
-    b.fail = 'Falhou'
     await w.find('button[title="Gravar"]').trigger('click')
-    await w.find('button[title="Começar gravação"]').trigger('click')
+    await flushPromises()
+    b.fail = 'Falhou'
+    await w.find('button[title="Iniciar gravação"]').trigger('click')
     await flushPromises()
     expect(w.find('.err').text()).toBe('Falhou')
     expect(w.find('.err').attributes('data-tauri-drag-region')).toBeDefined()
-    // cancela escolha e contagem regressiva
+    // cancela escolha e contagem regressiva (após erro ainda está em 'pick')
     b.fail = null
-    await w.find('button[title="Gravar"]').trigger('click')
-    await w.find('button[title="Cancelar escolha"]').trigger('click')
-    expect(w.find('button[title="Começar gravação"]').exists()).toBe(false)
+    await w.find('button[title="Voltar"]').trigger('click')
+    await flushPromises()
+    expect(w.findAll('.mcard').length).toBe(0)
     await w.find('button[title="Configurações"]').trigger('click')
     await w.find('button[title*="Contagem"]').trigger('click') // religa 3s
+    await w.find('button[title="Voltar"]').trigger('click')
     await w.find('button[title="Gravar"]').trigger('click')
-    await w.find('button[title="Começar gravação"]').trigger('click')
+    await flushPromises()
+    await w.find('button[title="Iniciar gravação"]').trigger('click')
     expect(w.find('.cd').text()).toBe('Gravando em 3…')
     await w.find('button[title="Cancelar contagem"]').trigger('click')
     await flushPromises()
@@ -194,6 +247,7 @@ describe('ToolbarApp: atualização', () => {
   const pill = (w: ReturnType<typeof mount>) => w.find(status).text()
 
   it('ciclo automático: verifica, baixa, pede reinício e reinicia ao clicar', async () => {
+    b.ver = '0.8.0'
     const u = new FakeUpdates()
     setPorts({ backend: b, media: m, updates: u })
     const w = mount(ToolbarApp)
@@ -206,7 +260,7 @@ describe('ToolbarApp: atualização', () => {
     b.emit('upd', { kind: 'downloading', pct: 42 })
     await flushPromises()
     expect(pill(w)).toBe('Atualizando… 42%')
-    b.emit('upd', { kind: 'ready', version: '0.2.0' })
+    b.emit('upd', { kind: 'ready', version: '0.9.0' })
     await flushPromises()
     expect(pill(w)).toBe('Reinicie para atualizar')
     await w.find(`${status} button`).trigger('click')
@@ -215,8 +269,11 @@ describe('ToolbarApp: atualização', () => {
     // modo compacto de gravação: sem status
     await w.find('button[title="Configurações"]').trigger('click')
     await w.find('button[title*="Contagem"]').trigger('click')
+    await w.find('button[title="Voltar"]').trigger('click')
     await w.find('button[title="Gravar"]').trigger('click')
-    await w.find('button[title="Começar gravação"]').trigger('click')
+    await w.find('button[title="Gravar uma tela inteira"]').trigger('click')
+    await flushPromises()
+    await w.find('button[title="Iniciar gravação"]').trigger('click')
     await flushPromises()
     expect(w.find('.pill').exists()).toBe(true)
     expect(w.find(status).exists()).toBe(false)
@@ -224,6 +281,7 @@ describe('ToolbarApp: atualização', () => {
     expect(b.subs('upd')).toBe(0)
   })
   it('sem atualização ou erro: o texto some sem alarde', async () => {
+    b.ver = '0.8.0'
     const u = new FakeUpdates()
     setPorts({ backend: b, media: m, updates: u })
     const w = mount(ToolbarApp)
@@ -236,18 +294,19 @@ describe('ToolbarApp: atualização', () => {
     w.unmount()
   })
   it('fallback: texto, bolinha, mensagem, Depois e Baixar', async () => {
+    b.ver = '0.8.0'
     const u = new FakeUpdates()
-    u.res = { version: '0.2.0', url: rel }
+    u.res = { version: '0.9.0', url: rel }
     setPorts({ backend: b, media: m, updates: u })
     const w = mount(ToolbarApp)
     await flushPromises()
     b.emit('upd', { kind: 'fallback' })
     await flushPromises()
-    expect(u.calls).toEqual(['0.1.0'])
+    expect(u.calls).toEqual(['0.8.0'])
     expect(pill(w)).toBe('Atualização disponível')
     expect(w.find('[role="dialog"]').exists()).toBe(false)
     await w.find(dot).trigger('click')
-    expect(w.find('[role="dialog"]').text()).toContain('Nova: v0.2.0')
+    expect(w.find('[role="dialog"]').text()).toContain('Nova: v0.9.0')
     await w.findAll('.act button')[1].trigger('click') // Depois
     expect(w.find('[role="dialog"]').exists()).toBe(false)
     expect(w.find(dot).exists()).toBe(true)
@@ -256,8 +315,11 @@ describe('ToolbarApp: atualização', () => {
     expect(b.calls).toContainEqual(['openUrl', rel])
     await w.find('button[title="Configurações"]').trigger('click')
     await w.find('button[title*="Contagem"]').trigger('click')
+    await w.find('button[title="Voltar"]').trigger('click')
     await w.find('button[title="Gravar"]').trigger('click')
-    await w.find('button[title="Começar gravação"]').trigger('click')
+    await w.find('button[title="Gravar uma tela inteira"]').trigger('click')
+    await flushPromises()
+    await w.find('button[title="Iniciar gravação"]').trigger('click')
     await flushPromises()
     expect(w.find(dot).exists()).toBe(false)
     w.unmount()

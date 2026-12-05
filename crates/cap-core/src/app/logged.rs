@@ -4,7 +4,7 @@
 
 use crate::domain::{Frame, RecCfg};
 use crate::lk;
-use crate::media::{even, has_audio, video_bitrate, CH, RATE};
+use crate::media::{even, has_audio, thumb_bgra, video_bitrate, CH, RATE};
 use crate::ports::{Clock, Encoder, Log};
 use crate::Res;
 use std::sync::{Arc, Mutex};
@@ -24,6 +24,7 @@ struct Stat {
     err_v: u64,
     err_a: u64,
     last: u64,
+    thumb: Option<String>,
 }
 
 /// Encoder que delega a outro e anota o que acontece.
@@ -42,6 +43,11 @@ impl LoggedEnc {
             clock,
             st: Mutex::new(Stat::default()),
         }
+    }
+
+    /// Miniatura (`data:image/bmp;base64,...`) capturada do primeiro quadro da última gravação.
+    pub fn last_thumb(&self) -> Option<String> {
+        lk(&self.st).thumb.clone()
     }
 
     /// Linha de progresso a cada `EVERY_MS`.
@@ -88,6 +94,7 @@ impl Encoder for LoggedEnc {
         let mut s = lk(&self.st);
         if !s.first {
             s.first = true;
+            s.thumb = thumb_bgra(&frame.data, frame.w, frame.h, 160, 90);
             let (w, h) = (even(frame.w), even(frame.h));
             self.log.info(&format!(
                 "encoder: primeiro quadro {}x{} (vídeo {w}x{h}, {} fps, bitrate {} bps)",
@@ -222,6 +229,11 @@ mod tests {
         k.enc.write_audio(&[0; 2], 0).unwrap();
         assert!(k.log.msgs()[3].contains("96004 amostras"));
         k.enc.finish().unwrap();
+        assert!(k
+            .enc
+            .last_thumb()
+            .unwrap()
+            .starts_with("data:image/bmp;base64,"));
         assert!(k.log.msgs()[4].starts_with("encoder: finalizar (3 quadros"));
         assert_eq!(k.inner.calls.all().last().unwrap(), "finish");
     }

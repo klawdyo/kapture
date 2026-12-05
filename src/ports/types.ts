@@ -1,5 +1,5 @@
 // PORTAS (interfaces) — única fronteira entre a UI e o mundo externo.
-import type { Devices, RecCfg, RecState, Region, Targets, Upd, UpdSt } from '../domain/types'
+import type { Devices, RecCfg, RecState, Region, SavedInfo, Targets, Upd, UpdSt } from '../domain/types'
 
 /** Função que cancela uma assinatura de evento. */
 export type Off = () => void
@@ -46,6 +46,10 @@ export interface Backend {
   setShield(on: boolean): Promise<void>
   /** Abre o vídeo salvo ou a pasta dele no Explorer. */
   openSaved(path: string, folder: boolean): Promise<void>
+  /** Devolve tamanho e miniatura da última gravação salva. */
+  savedInfo(path: string): Promise<SavedInfo>
+  /** Renomeia o vídeo MP4 salvo e devolve o novo caminho completo. */
+  renameSaved(path: string, name: string): Promise<string>
   /** Força a janela atual a ficar quadrada (px físicos). */
   fitSquare(size: number): Promise<void>
   onMic(cb: (level: number) => void): Promise<Off>
