@@ -1,6 +1,6 @@
 // Testes da lógica pura de atualização.
 import { describe, expect, it } from 'vitest'
-import { bare, cmpVer, okUrl, parseRel, parseVer, pickNew, REL_URL, updText } from './upd'
+import { bare, cmpVer, isDevVer, okUrl, parseRel, parseVer, pickNew, REL_URL, updText } from './upd'
 
 const url = `${REL_URL}tag/v1.2.3`
 
@@ -34,9 +34,12 @@ describe('okUrl e bare', () => {
       `${REL_URL}../x`, `${REL_URL}a b`, `${REL_URL}a"b`, `${REL_URL}a\\b`, 'https://evil.com/klawdyo/kapture/releases/',
     ]) expect(okUrl(u)).toBe(false)
   })
-  it('remove o v', () => {
+  it('remove o v e identifica build local 0.1.0', () => {
     expect(bare('v1.2.3')).toBe('1.2.3')
     expect(bare('1.2.3')).toBe('1.2.3')
+    expect(isDevVer('0.1.0')).toBe(true)
+    expect(isDevVer('v0.1.0')).toBe(true)
+    expect(isDevVer('0.8.0')).toBe(false)
   })
 })
 
