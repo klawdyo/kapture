@@ -130,6 +130,32 @@ pub fn fmt_timer(secs: u64) -> String {
     }
 }
 
+/// Valida e monta o novo caminho completo para renomear um MP4 na mesma pasta.
+pub fn rename_mp4(path: &str, raw_name: &str) -> Res<String> {
+    let trimmed = raw_name.trim();
+    let stem = trimmed
+        .strip_suffix(".mp4")
+        .or_else(|| trimmed.strip_suffix(".MP4"))
+        .unwrap_or(trimmed)
+        .trim();
+    if stem.is_empty()
+        || stem == "."
+        || stem == ".."
+        || stem.ends_with('.')
+        || stem.chars().any(|c| {
+            matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control()
+        })
+    {
+        return Err("Nome de arquivo inválido.".into());
+    }
+    let sep = path.rfind(['\\', '/']);
+    let file = format!("{stem}.mp4");
+    match sep {
+        Some(i) => Ok(format!("{}{file}", &path[..=i])),
+        None => Ok(file),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,5 +320,23 @@ mod tests {
         assert_eq!(fmt_timer(75), "01:15");
         assert_eq!(fmt_timer(3600), "1:00:00");
         assert_eq!(fmt_timer(3725), "1:02:05");
+    }
+
+    #[test]
+    fn renomeia_mp4_com_validacao() {
+        assert_eq!(
+            rename_mp4("C:\\Videos\\a.mp4", "aula 01").unwrap(),
+            "C:\\Videos\\aula 01.mp4"
+        );
+        assert_eq!(
+            rename_mp4("C:\\Videos\\a.mp4", "  demo.MP4 ").unwrap(),
+            "C:\\Videos\\demo.mp4"
+        );
+        assert_eq!(rename_mp4("a.mp4", "b.mp4").unwrap(), "b.mp4");
+        for bad in [
+            "", "   ", ".", "..", "a.", "a/b", "a\\b", "a:b", "a*b", "a\nb",
+        ] {
+            assert!(rename_mp4("C:\\Videos\\a.mp4", bad).is_err());
+        }
     }
 }

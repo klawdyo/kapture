@@ -4,7 +4,7 @@
 import { computed, ref } from 'vue'
 import { msg } from '../domain/err'
 import type { Upd, UpdSt } from '../domain/types'
-import { updText, type Phase } from '../domain/upd'
+import { isDevVer, updText, type Phase } from '../domain/upd'
 import { ports } from '../ports'
 import type { LogLvl, Off } from '../ports/types'
 
@@ -58,6 +58,10 @@ export function useUpdate() {
       cur.value = await b.version()
     } catch (e) {
       log('warn', `falha ao verificar: ${msg(e)}`)
+      return
+    }
+    if (isDevVer(cur.value)) {
+      log('info', `build local (${cur.value}); verificação de atualização ignorada`)
       return
     }
     try {

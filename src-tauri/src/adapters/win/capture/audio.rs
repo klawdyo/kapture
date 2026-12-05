@@ -150,7 +150,14 @@ impl Reader {
             // Buffer de 200 ms (unidades de 100 ns). Passa o ponteiro completo do `GetMixFormat`
             // para preservar os campos extras de `WAVEFORMATEXTENSIBLE` (evita E_INVALIDARG).
             client
-                .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2_000_000, 0, mix_ptr.0, None)
+                .Initialize(
+                    AUDCLNT_SHAREMODE_SHARED,
+                    flags,
+                    2_000_000,
+                    0,
+                    mix_ptr.0,
+                    None,
+                )
                 .map_err(|e| fail("Initialize", &name, &fd, e))?;
             let cap: IAudioCaptureClient = client
                 .GetService()

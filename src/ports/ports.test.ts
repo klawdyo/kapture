@@ -59,6 +59,11 @@ describe('FakeBackend', () => {
     expect(f.calls).toContainEqual(['fitBar', { w: 720, h: 136 }])
     expect(f.calls).toContainEqual(['setShield', false])
     expect(f.calls).toContainEqual(['openSaved', { path: f.path, folder: true }])
+    const si = await f.savedInfo(f.path)
+    expect(si.bytes).toBe(f.savedBytes)
+    f.savedThumb = undefined
+    expect((await f.savedInfo(f.path)).thumb).toBeUndefined()
+    expect(await f.renameSaved(f.path, 'novo')).toBe('C:\\Videos\\novo.mp4')
     expect(f.calls).toContainEqual(['logUi', { lvl: 'warn', msg: 'm' }])
     expect(f.calls.map((c) => c[0])).toContain('openLogs')
     expect(f.calls).toContainEqual(['openUrl', 'u'])
@@ -158,11 +163,15 @@ describe('realBackend', () => {
     await realBackend.openLogs()
     await realBackend.setShield(false)
     await realBackend.openSaved('C:\\v.mp4', false)
+    await realBackend.savedInfo('C:\\v.mp4')
+    await realBackend.renameSaved('C:\\v.mp4', 'aula')
     expect(invoke.mock.calls).toEqual([
       ['log_ui', { lvl: 'error', msg: 'ruim' }],
       ['open_logs'],
       ['set_shield', { on: false }],
       ['open_saved', { path: 'C:\\v.mp4', folder: false }],
+      ['saved_info', { path: 'C:\\v.mp4' }],
+      ['rename_saved', { path: 'C:\\v.mp4', name: 'aula' }],
     ])
   })
   it('atualização: inicia o ciclo e reinicia pelos comandos', async () => {

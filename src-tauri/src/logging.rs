@@ -21,13 +21,18 @@ static LOG: OnceLock<Global> = OnceLock::new();
 
 /// Pastas candidatas em ordem de preferência. Sem COM aqui: este código roda dentro da criação do
 /// log, e uma chamada de COM que falhasse tentaria registrar no log ainda inexistente (deadlock).
-/// `LOCALAPPDATA` vem sempre definida em processos de usuário; a pasta temporária é a reserva.
+/// Com `--dev`, tenta primeiro `logs` no diretório atual; depois `LOCALAPPDATA` e a pasta temporária.
 fn candidates() -> Vec<PathBuf> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let dev = cap_core::log::is_dev(&args);
+    let cwd = std::env::current_dir()
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned());
     #[cfg(windows)]
     {
         let base = std::env::var("LOCALAPPDATA").ok();
         let tmp = std::env::temp_dir();
-        cap_core::log::logs_dirs(base.as_deref(), &tmp.to_string_lossy())
+        cap_core::log::logs_dirs_for(dev, cwd.as_deref(), base.as_deref(), &tmp.to_string_lossy())
             .into_iter()
             .map(PathBuf::from)
             .collect()
@@ -35,7 +40,14 @@ fn candidates() -> Vec<PathBuf> {
     // Outros SOs (só desenvolvimento da interface).
     #[cfg(not(windows))]
     {
-        vec![std::env::temp_dir().join("kapture").join("logs")]
+        let mut dirs = Vec::new();
+        if dev {
+            if let Some(c) = cwd {
+                dirs.push(PathBuf::from(c).join("logs"));
+            }
+        }
+        dirs.push(std::env::temp_dir().join("kapture").join("logs"));
+        dirs
     }
 }
 

@@ -201,8 +201,8 @@ impl Conv {
         while self.pos + 1.0 < buf.len() as f64 {
             let i = self.pos as usize;
             let t = (self.pos - i as f64) as f32;
-            for c in 0..CH {
-                out.push(to_i16(buf[i][c] * (1.0 - t) + buf[i + 1][c] * t));
+            for (&a, &b) in buf[i].iter().zip(&buf[i + 1]) {
+                out.push(to_i16(a * (1.0 - t) + b * t));
             }
             self.pos += step;
         }

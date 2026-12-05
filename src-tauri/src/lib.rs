@@ -10,9 +10,10 @@ use cap_core::app::{CamCtl, Lister, LoggedEnc, MicMeter, Recorder, RegionPick, U
 use cap_core::media::PickChan;
 use cap_core::ports::{Capture, Clock, Devs, Encoder, Fs, Log, Opener, Targets, Updater};
 use commands::Core;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WindowEvent};
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WindowEvent};
 
 /// Trava um `Mutex` ignorando envenenamento.
 pub(crate) fn lk<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -78,12 +79,13 @@ fn wire(app: AppHandle) -> Arc<Core> {
     Arc::new(Core {
         rec: Arc::new(Recorder::new(
             p.cap.clone(),
-            enc,
+            enc.clone(),
             p.clock,
             p.fs,
             events.clone(),
             log.clone(),
         )),
+        enc,
         lister: Lister::new(p.targets, p.devs, log.clone()),
         cam: CamCtl::new(cam, log.clone()),
         pick: RegionPick::new(picker, log.clone()),
@@ -114,7 +116,10 @@ fn place_toolbar(app: &AppHandle) {
     // A proteção de captura (barra fora do vídeo) só liga ao gravar: ver `TauriEvents::shield`.
 }
 
-/// Redimensiona a barra (px lógicos) mantendo o centro e a borda inferior.
+/// Geração da animação de redimensionamento da barra (cancela animações anteriores).
+static FIT_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Redimensiona a barra (px lógicos) com transição suave, mantendo centro e borda inferior.
 pub(crate) fn fit_toolbar(app: &AppHandle, w: f64, h: f64) -> Result<(), String> {
     let win = app
         .get_webview_window("toolbar")
@@ -124,12 +129,37 @@ pub(crate) fn fit_toolbar(app: &AppHandle, w: f64, h: f64) -> Result<(), String>
         win.outer_position().map_err(e)?,
         win.outer_size().map_err(e)?,
     );
-    let new: tauri::PhysicalSize<i32> =
-        LogicalSize::new(w, h).to_physical(win.scale_factor().map_err(e)?);
-    win.set_size(LogicalSize::new(w, h)).map_err(e)?;
-    let x = pos.x + (old.width as i32 - new.width) / 2;
-    let y = pos.y + old.height as i32 - new.height;
-    win.set_position(PhysicalPosition::new(x, y)).map_err(e)
+    let scale = win.scale_factor().map_err(e)?;
+    let target: PhysicalSize<u32> = LogicalSize::new(w, h).to_physical(scale);
+    if old.width == target.width && old.height == target.height {
+        return Ok(());
+    }
+    let gen = FIT_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+    let cx = pos.x as f64 + old.width as f64 / 2.0;
+    let bot = pos.y as f64 + old.height as f64;
+    let (w0, h0) = (old.width as f64, old.height as f64);
+    let (w1, h1) = (target.width as f64, target.height as f64);
+    std::thread::spawn(move || {
+        const STEPS: u32 = 10;
+        for step in 1..=STEPS {
+            if FIT_GEN.load(Ordering::Relaxed) != gen {
+                return;
+            }
+            let t = step as f64 / STEPS as f64;
+            // Ease-out cúbico: abertura rápida e chegada suave.
+            let ease = 1.0 - (1.0 - t).powi(3);
+            let cw = (w0 + (w1 - w0) * ease).round().max(1.0) as u32;
+            let ch = (h0 + (h1 - h0) * ease).round().max(1.0) as u32;
+            let nx = (cx - cw as f64 / 2.0).round() as i32;
+            let ny = (bot - ch as f64).round() as i32;
+            let _ = win.set_size(PhysicalSize::new(cw, ch));
+            let _ = win.set_position(PhysicalPosition::new(nx, ny));
+            if step < STEPS {
+                std::thread::sleep(Duration::from_millis(14));
+            }
+        }
+    });
+    Ok(())
 }
 
 /// Ponto de entrada do app.
@@ -187,6 +217,8 @@ pub fn run() {
             commands::fit_toolbar,
             commands::set_shield,
             commands::open_saved,
+            commands::saved_info,
+            commands::rename_saved,
         ])
         .run(tauri::generate_context!())
         .expect("falha ao iniciar o kapture");

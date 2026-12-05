@@ -137,37 +137,60 @@ fn audio_type(sub: GUID, bytes_ps: u32) -> windows::core::Result<IMFMediaType> {
 }
 
 /// Cria o arquivo e inicia a escrita com o tamanho `w x h`.
-fn begin(job: &Job, w: u32, h: u32) -> windows::core::Result<Live> {
+/// Se `hw` for `true`, tenta usar o encoder H.264 de hardware; se `false`, usa software.
+fn begin_with(job: &Job, w: u32, h: u32, hw: bool) -> Result<Live, (&'static str, Error)> {
+    // Garante COM/MF inicializados nesta thread (write_video roda na thread de captura WGC).
+    mf_init();
     // SAFETY: APIs do MF com argumentos válidos; `path` vive durante a chamada.
     unsafe {
         let mut attrs = None;
-        MFCreateAttributes(&mut attrs, 2)?;
-        let attrs = attrs.ok_or_else(|| Error::from(windows::Win32::Foundation::E_FAIL))?;
-        // Usa o encoder H.264 de hardware quando disponível.
-        attrs.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
-        attrs.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
+        MFCreateAttributes(&mut attrs, 3).map_err(|e| ("MFCreateAttributes", e))?;
+        let attrs = attrs.ok_or_else(|| {
+            (
+                "MFCreateAttributes",
+                Error::from(windows::Win32::Foundation::E_FAIL),
+            )
+        })?;
+        // Define explicitamente contêiner MP4 e desativa estrangulamento de escrita.
+        attrs
+            .SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)
+            .map_err(|e| ("SetGUID(MPEG4)", e))?;
+        attrs
+            .SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, u32::from(hw))
+            .map_err(|e| ("SetUINT32(HW)", e))?;
+        attrs
+            .SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)
+            .map_err(|e| ("SetUINT32(THROTTLING)", e))?;
         let path = wide(&job.path);
-        let wr = MFCreateSinkWriterFromURL(PCWSTR(path.as_ptr()), None, &attrs)?;
+        let wr = MFCreateSinkWriterFromURL(PCWSTR(path.as_ptr()), None, &attrs)
+            .map_err(|e| ("MFCreateSinkWriterFromURL", e))?;
         let out = video_type(
             MFVideoFormat_H264,
             w,
             h,
             job.fps,
             Some(video_bitrate(w, h, job.fps)),
-        )?;
-        let vs = wr.AddStream(&out)?;
-        let inp = video_type(MFVideoFormat_NV12, w, h, job.fps, None)?;
-        set_u32(&inp, &MF_MT_DEFAULT_STRIDE, w)?;
-        wr.SetInputMediaType(vs, &inp, None)?;
+        )
+        .map_err(|e| ("video_type(H264)", e))?;
+        let vs = wr.AddStream(&out).map_err(|e| ("AddStream(video)", e))?;
+        let inp = video_type(MFVideoFormat_NV12, w, h, job.fps, None)
+            .map_err(|e| ("video_type(NV12)", e))?;
+        set_u32(&inp, &MF_MT_DEFAULT_STRIDE, w).map_err(|e| ("SetStride(NV12)", e))?;
+        wr.SetInputMediaType(vs, &inp, None)
+            .map_err(|e| ("SetInputMediaType(video)", e))?;
         let asx = if job.audio {
-            let s = wr.AddStream(&audio_type(MFAudioFormat_AAC, AAC_BYTES_PS)?)?;
-            let pcm = audio_type(MFAudioFormat_PCM, RATE * CH as u32 * 2)?;
-            wr.SetInputMediaType(s, &pcm, None)?;
+            let aout =
+                audio_type(MFAudioFormat_AAC, AAC_BYTES_PS).map_err(|e| ("audio_type(AAC)", e))?;
+            let s = wr.AddStream(&aout).map_err(|e| ("AddStream(audio)", e))?;
+            let pcm = audio_type(MFAudioFormat_PCM, RATE * CH as u32 * 2)
+                .map_err(|e| ("audio_type(PCM)", e))?;
+            wr.SetInputMediaType(s, &pcm, None)
+                .map_err(|e| ("SetInputMediaType(audio)", e))?;
             Some(s)
         } else {
             None
         };
-        wr.BeginWriting()?;
+        wr.BeginWriting().map_err(|e| ("BeginWriting", e))?;
         Ok(Live {
             w: Sendable(wr),
             vs,
@@ -175,6 +198,22 @@ fn begin(job: &Job, w: u32, h: u32) -> windows::core::Result<Live> {
             dw: w,
             dh: h,
         })
+    }
+}
+
+/// Cria o arquivo tentando primeiro encoder de hardware e, em caso de falha, cai para software.
+fn begin(job: &Job, w: u32, h: u32) -> Result<Live, (&'static str, Error)> {
+    match begin_with(job, w, h, true) {
+        Ok(l) => Ok(l),
+        Err((step, e)) => {
+            crate::logging::get().warn(&format!(
+                "encoder MF: hardware falhou em {step} (HRESULT {}); tentando software",
+                cap_core::log::hresult(e.code().0)
+            ));
+            // Remove eventual arquivo parcial deixado pela tentativa de hardware.
+            let _ = std::fs::remove_file(&job.path);
+            begin_with(job, w, h, false)
+        }
     }
 }
 
@@ -255,8 +294,9 @@ impl Encoder for MfEncoder {
                     }
                     job.live = Some(l);
                 }
-                Err(e) => {
-                    let m = fail("Falha ao criar o arquivo MP4", e).0;
+                Err((step, e)) => {
+                    let ctx = format!("Falha ao criar o arquivo MP4 ({step})");
+                    let m = fail(&ctx, e).0;
                     job.err = Some(m.clone());
                     return Err(CapErr(m));
                 }

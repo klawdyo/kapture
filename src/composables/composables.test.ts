@@ -68,12 +68,23 @@ describe('useToolbar', () => {
     await t.init()
     expect(t.err.value).toBe('Falha ao listar')
   })
-  it('troca de modo escolhe alvo', () => {
+  it('escolhe modo, lista alvos, seleciona e volta', async () => {
     const t = useToolbar()
-    t.setMode('area')
-    expect(t.tid.value).toBe('')
-    t.setMode('screen')
-    expect(t.tid.value).toBe('')
+    await t.init()
+    await t.openPick()
+    expect(t.view.value).toBe('pick')
+    await t.chooseMode('screen')
+    expect(t.view.value).toBe('pick')
+    expect(t.tid.value).toBe('1')
+    t.selectTarget('1')
+    expect(t.tid.value).toBe('1')
+    await t.refreshTargets()
+    expect(t.tid.value).toBe('1')
+    await t.chooseMode('window')
+    expect(t.view.value).toBe('pick')
+    expect(t.tid.value).toBe('9')
+    t.back()
+    expect(t.view.value).toBe('home')
   })
   it('grava, pausa, retoma e para', async () => {
     const t = useToolbar()
@@ -98,11 +109,17 @@ describe('useToolbar', () => {
   it('modo área usa o seletor; cancelar não grava', async () => {
     const t = useToolbar()
     t.toggleDelay()
-    t.setMode('area')
-    await t.start()
+    await t.openPick()
+    await t.chooseMode('area')
     expect(b.calls.some((c) => c[0] === 'start')).toBe(false)
+    expect(t.view.value).toBe('pick')
+    expect(t.mode.value).toBe('screen')
+    // se já estava em área e cancela, também desmarca para tela
+    t.mode.value = 'area'
+    await t.chooseMode('area')
+    expect(t.mode.value).toBe('screen')
     b.region = { x: 1, y: 2, w: 30, h: 40 }
-    await t.start()
+    await t.chooseMode('area')
     expect((b.calls.find((c) => c[0] === 'start')![1] as { region: unknown }).region).toEqual(b.region)
   })
   it('aviso do backend (áudio dispensado) aparece na barra sem parar a gravação', async () => {
@@ -125,10 +142,11 @@ describe('useToolbar', () => {
     vi.useFakeTimers()
     try {
       const t = useToolbar()
-      t.openPick()
-      expect(t.picking.value).toBe(true)
+      await t.openPick()
+      expect(t.view.value).toBe('pick')
       const p1 = t.start()
       expect(t.countdown.value).toBe(3)
+      expect(t.view.value).toBe('countdown')
       t.cancelPick()
       await p1
       expect(t.countdown.value).toBe(0)
@@ -155,15 +173,31 @@ describe('useToolbar', () => {
     t.toggleDelay()
     expect(t.delay.value).toBe(false)
     t.toggleCfg()
-    expect(t.cfg.value).toBe(true)
+    expect(t.view.value).toBe('cfg')
+    t.toggleCfg()
+    expect(t.view.value).toBe('home')
     await t.toggleShield()
     expect(t.shield.value).toBe(false)
     expect(b.calls).toContainEqual(['setShield', false])
     await t.openSaved(false) // sem vídeo salvo: não chama backend
+    await t.rename() // sem vídeo salvo: não chama backend
     await t.start()
     await t.stop()
+    expect(t.view.value).toBe('done')
+    expect(t.doneInfo.value?.stem).toBe('kapture')
+    t.draftName.value = 'aula01'
+    await t.rename()
+    expect(t.doneInfo.value?.stem).toBe('aula01')
     await t.openSaved(true)
     expect(b.calls).toContainEqual(['openSaved', { path: b.path, folder: true }])
+    await t.recordAgain()
+    expect(t.view.value).toBe('pick')
+    // falha ao finalizar: volta ao início (REC_IDLE)
+    await t.start()
+    b.fail = 'erro ao salvar'
+    await t.stop()
+    expect(t.view.value).toBe('home')
+    expect(t.err.value).toBe('erro ao salvar')
   })
   it('minimiza e fecha pela porta', async () => {
     const t = useToolbar()
@@ -174,34 +208,34 @@ describe('useToolbar', () => {
     await t.close()
     expect(t.err.value).toBe('x')
   })
-  it('a janela acompanha o conteúdo: linha extra e pílula', async () => {
+  it('a janela acompanha o conteúdo: menu, opções, alvos e pílula', async () => {
     const t = useToolbar()
     t.toggleDelay()
     await t.init()
     const fits = () => b.calls.filter((c) => c[0] === 'fitBar').map((c) => c[1])
-    expect(t.extra.value).toBe(false) // fechado no repouso
+    expect(t.view.value).toBe('home')
     t.toggleCfg()
     await flush()
-    expect(fits()).toEqual([{ w: 720, h: 184 }])
-    t.toggleCfg()
+    expect(fits()).toEqual([{ w: 420, h: 292 }])
+    t.back()
+    await flush()
+    expect(fits().at(-1)).toEqual({ w: 720, h: 136 })
     await t.toggle() // grava: pílula
     await flush()
     expect(fits().at(-1)).toEqual({ w: 170, h: 48 })
     b.fail = 'sem janela'
-    t.toggleCfg()
-    t.toggleCfg()
     t.rec.value = { state: 'idle', secs: 0 }
     await flush()
     expect(t.err.value).toBe('sem janela')
   })
-  it('escolha de modo ao clicar em Gravar abre a linha extra', async () => {
+  it('escolha de modo ao clicar em Gravar abre a tela de preparação', async () => {
     const t = useToolbar()
     await t.init()
-    expect(t.extra.value).toBe(false)
-    t.openPick()
-    expect(t.extra.value).toBe(true)
+    expect(t.view.value).toBe('home')
+    await t.openPick()
+    expect(t.view.value).toBe('pick')
     t.cancelPick()
-    expect(t.extra.value).toBe(false)
+    expect(t.view.value).toBe('home')
   })
 })
 
@@ -215,6 +249,10 @@ describe('useWebcam', () => {
     b.emit('resize', 100, 160)
     await flush()
     expect(b.calls.filter((c) => c[0] === 'fitSquare')).toEqual([['fitSquare', 160]])
+    w.zoom(0) // delta 0: não redimensiona
+    w.zoom(-100) // scroll para cima: aumenta
+    w.zoom(100) // scroll para baixo: diminui
+    expect(b.calls.filter((c) => c[0] === 'fitSquare').length).toBe(3)
     w.dispose()
     expect(m.stopped).toBe(1)
     expect(b.subs('resize')).toBe(0)
@@ -362,15 +400,24 @@ describe('useUpdate', () => {
   let u: FakeUpdates
   const rel = 'https://github.com/klawdyo/kapture/releases/tag/v0.2.0'
   beforeEach(() => {
+    b.ver = '0.8.0'
     u = new FakeUpdates()
     setPorts({ backend: b, media: m, updates: u })
   })
   const logs = () => b.calls.filter((c) => c[0] === 'logUi').map((c) => c[1])
 
+  it('build local (0.1.0) ignora verificação de atualização', async () => {
+    b.ver = '0.1.0'
+    const t = useUpdate()
+    await t.init()
+    expect(t.phase.value).toBe('idle')
+    expect(b.calls.map((c) => c[0])).toEqual(['version', 'logUi'])
+    expect(b.subs('upd')).toBe(0)
+  })
   it('ciclo automático: verifica, baixa com percentual e pede reinício', async () => {
     const t = useUpdate()
     await t.init()
-    expect(t.cur.value).toBe('0.1.0')
+    expect(t.cur.value).toBe('0.8.0')
     expect(b.calls.map((c) => c[0])).toEqual(['version', 'updateStart'])
     expect(t.phase.value).toBe('idle')
     expect(t.text.value).toBe('')
@@ -423,7 +470,7 @@ describe('useUpdate', () => {
     await t.init()
     b.emit('upd', { kind: 'fallback' })
     await flush()
-    expect(u.calls).toEqual(['0.1.0'])
+    expect(u.calls).toEqual(['0.8.0'])
     expect(t.has.value).toBe(true)
     expect(t.phase.value).toBe('available')
     expect(t.text.value).toBe('Atualização disponível')

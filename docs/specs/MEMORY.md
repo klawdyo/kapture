@@ -103,6 +103,20 @@ Os guards estáticos (leitura de arquivos do repositório, rodam no Linux do CI)
 - **Correção:** `flex-shrink: 0` nos botões circulares (`src/ui/Btn.vue`), `flex: none` em `.dot`/`.clock` e truncamento de `.pill .err` (`src/windows/ToolbarApp.vue`), estado `saving` ("Salvando…") e botões **Abrir**/**Pasta** após salvar (`src/composables/useToolbar.ts`, `src-tauri/src/commands.rs`), e opção "Ocultar barra" nas Configurações (`src-tauri/src/adapters/events.rs`).
 - **Teste:** `src/windows/windows.test.ts` e `src/composables/composables.test.ts` (100% de cobertura).
 
+<a id="p13"></a>
+## P13 Falha ao criar MP4 (0x80070002) com Acesso a Pastas Controlado
+- **Sintoma:** `Falha ao criar o arquivo MP4 (MFCreateSinkWriterFromURL): HRESULT 0x80070002 (O sistema não pode encontrar o arquivo especificado.)` ao gravar para `C:\Users\<usuário>\Videos`, mesmo com a pasta existindo.
+- **Causa raiz:** o Windows Defender com **Acesso a Pastas Controlado** (`EnableControlledFolderAccess = 1`) bloqueia a escrita em `Videos` para executáveis sem assinatura digital, devolvendo `ERROR_FILE_NOT_FOUND` (`0x80070002`).
+- **Correção:** `WinFs::videos_dir` em `src-tauri/src/adapters/win/fs.rs` testa a criação/remoção de um arquivo `.kapture-probe` em `Videos` e, se bloqueado, registra aviso no log e salva automaticamente em pasta gravável (`videos/` em `--dev`, `%LOCALAPPDATA%\kapture\videos` ou temp). `MfEncoder` em `src-tauri/src/adapters/win/encoder.rs` também registra a etapa exata de falha e cai de hardware para software.
+- **Teste:** sem teste de código no Linux (depende do filtro de ransomware do Windows Defender); coberto pela verificação em Windows real.
+
+<a id="p14"></a>
+## P14 Webcam não reabria, vazava recorte circular e sumia em captura de janela única
+- **Sintoma:** ao desmarcar e religar a câmera, a janela não reabria; ao redimensionar/dar zoom, o vídeo vazava quadrado fora do círculo; ao gravar uma janela isolada, a webcam flutuante não aparecia no MP4.
+- **Causa raiz:** (1) `w.url()` logo após `build()` retornava `about:blank` (`cannot_be_a_base`), quebrando o `navigate()` ao reabrir; (2) no WebView2 a camada GPU de `<video>` escapa de `overflow: hidden; border-radius: 50%` do pai; (3) WGC `CreateForWindow` captura apenas o `HWND` alvo e ignora janelas flutuantes por cima.
+- **Correção:** `TauriCam::hide` destrói a janela e `show` recria limpa (`src-tauri/src/adapters/cam.rs`); `clip-path: circle(50% at 50% 50%)` aplicado diretamente em `.vid` + `isolation: isolate` em `.ring` (`src/windows/WebcamApp.vue`); captura de janela única compõe o círculo da webcam sobre cada quadro via `overlay_circle_bgra` (`crates/cap-core/src/media/video.rs`, `src-tauri/src/adapters/win/capture/mod.rs`).
+- **Teste:** `crates/cap-core/src/media/video.rs`, `miniatura_bmp_base64` (cobre `overlay_circle_bgra`).
+
 ## Não validado em Windows real
 
 Captura, microfone, webcam, gravação em MP4, mica, sombra, `fit_toolbar`, atalho global, ícone embutido no exe sem bundle, CSP e CORS da verificação de atualização. A lista oficial está em [CLAUDE.md](../../CLAUDE.md), seção "O que nunca foi validado em Windows real". Não afirme que funcionam sem teste numa máquina Windows.

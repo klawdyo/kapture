@@ -10,6 +10,7 @@ import UpdateDot from '../components/UpdateDot.vue'
 import UpdateStatus from '../components/UpdateStatus.vue'
 import Box from './Box.vue'
 import Btn from './Btn.vue'
+import Input from './Input.vue'
 import Dot from './Dot.vue'
 import Icon from './Icon.vue'
 import Meter from './Meter.vue'
@@ -76,6 +77,11 @@ describe('ui genérico', () => {
 
 describe('components do domínio', () => {
   it('ModeSwitch emite o modo', async () => {
+    const inp = mount(Input, { props: { modelValue: 'a', label: 'Nome' } })
+    await inp.find('input').setValue('b')
+    await inp.find('input').trigger('keydown.enter')
+    expect(inp.emitted('update:modelValue')![0]).toEqual(['b'])
+    expect(inp.emitted('submit')).toHaveLength(1)
     const m = mount(ModeSwitch, { props: { modelValue: 'screen' } })
     expect(m.text()).toContain('Janela')
     await m.findAll('button')[2].trigger('click')

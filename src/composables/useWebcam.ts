@@ -1,7 +1,7 @@
-// Lógica da janela da webcam: abre o stream e mantém o quadro 1:1.
+// Lógica da janela da webcam: abre o stream, mantém o quadro 1:1 e permite zoom pela roda do mouse.
 import { shallowRef, ref } from 'vue'
 import { detail } from '../domain/err'
-import { fit } from '../domain/size'
+import { fit, zoomCam } from '../domain/size'
 import { ports } from '../ports'
 import type { Off } from '../ports/types'
 
@@ -9,6 +9,7 @@ export function useWebcam() {
   const { backend: b, media } = ports()
   const stream = shallowRef<MediaStream | null>(null)
   const err = ref('')
+  const side = ref(window.innerWidth)
   let off: Off = () => {}
 
   async function init(): Promise<void> {
@@ -22,9 +23,18 @@ export function useWebcam() {
       b.logUi('error', `[webcam] getUserMedia falhou (dev=${dev ?? 'padrão'}): ${detail(e)}`).catch(() => {})
     }
     off = await b.onResize((w, h) => {
+      side.value = Math.round(Math.max(w, h) / window.devicePixelRatio)
       const s = fit(w, h)
       if (s !== null) void b.fitSquare(s)
     })
+  }
+
+  /** Aumenta ou diminui o tamanho da webcam pela roda do mouse (inclusive gravando). */
+  function zoom(deltaY: number): void {
+    const next = zoomCam(side.value, deltaY)
+    if (next === side.value) return
+    side.value = next
+    void b.fitSquare(Math.round(next * window.devicePixelRatio))
   }
 
   /** Libera a câmera e a assinatura de redimensionamento. */
@@ -34,5 +44,5 @@ export function useWebcam() {
     off()
   }
 
-  return { stream, err, init, dispose }
+  return { stream, err, side, init, zoom, dispose }
 }

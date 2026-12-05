@@ -1,6 +1,6 @@
 // Implementação FAKE das portas, para testes (sem Tauri nem câmera).
 import { pickCam, type VideoDev } from '../domain/cam'
-import type { Devices, RecCfg, RecState, Region, Targets, Upd, UpdSt } from '../domain/types'
+import type { Devices, RecCfg, RecState, Region, SavedInfo, Targets, Upd, UpdSt } from '../domain/types'
 import type { Backend, LogLvl, Media, Off, Updates } from './types'
 
 /** Assinaturas de evento suportadas. */
@@ -21,6 +21,9 @@ export class FakeBackend implements Backend {
   dv: Devices = { cams: [], mics: [] }
   region: Region | null = null
   path = 'C:\\Videos\\kapture.mp4'
+  /** Tamanho em bytes e miniatura simulados do último vídeo salvo. */
+  savedBytes = 4_404_019
+  savedThumb?: string = 'data:image/bmp;base64,AA=='
   /** Versão instalada simulada. */
   ver = '0.1.0'
   st: RecState = { state: 'idle', secs: 0 }
@@ -74,6 +77,17 @@ export class FakeBackend implements Backend {
   async fitBar(w: number, h: number) { await this.c('fitBar', { w, h }) }
   async setShield(on: boolean) { await this.c('setShield', on) }
   async openSaved(path: string, folder: boolean) { await this.c('openSaved', { path, folder }) }
+  async savedInfo(path: string): Promise<SavedInfo> {
+    await this.c('savedInfo', path)
+    return { path, bytes: this.savedBytes, ...(this.savedThumb ? { thumb: this.savedThumb } : {}) }
+  }
+  async renameSaved(path: string, name: string): Promise<string> {
+    await this.c('renameSaved', { path, name })
+    const dir = path.slice(0, Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1)
+    const stem = name.trim().replace(/\.mp4$/i, '')
+    this.path = `${dir}${stem}.mp4`
+    return this.path
+  }
   async fitSquare(size: number) { await this.c('fitSquare', size) }
   onMic(cb: (l: number) => void) { return this.on('mic', cb) }
   onState(cb: (s: RecState) => void) { return this.on('state', cb) }

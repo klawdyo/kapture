@@ -136,6 +136,11 @@ pub fn logs_dir(base: Option<&str>, tmp: &str) -> String {
     join_win(&join_win(root, "kapture"), "logs")
 }
 
+/// Indica se o processo foi aberto em modo de desenvolvimento (`--dev`).
+pub fn is_dev(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--dev")
+}
+
 /// Pastas de log em ordem de preferência: `<LocalAppData>\kapture\logs` (se a base existir) e,
 /// como reserva, `<temp>\kapture\logs`. Sem repetição.
 pub fn logs_dirs(base: Option<&str>, tmp: &str) -> Vec<String> {
@@ -143,6 +148,23 @@ pub fn logs_dirs(base: Option<&str>, tmp: &str) -> Vec<String> {
     let tmp_dir = logs_dir(None, tmp);
     if !v.contains(&tmp_dir) {
         v.push(tmp_dir);
+    }
+    v
+}
+
+/// Pastas de log considerando o modo `--dev`: quando ativo e `cwd` preenchido,
+/// tenta `<cwd>\logs` primeiro e mantém as pastas padrão como reserva.
+pub fn logs_dirs_for(dev: bool, cwd: Option<&str>, base: Option<&str>, tmp: &str) -> Vec<String> {
+    let mut v = Vec::new();
+    if dev {
+        if let Some(dir) = cwd.filter(|c| !c.is_empty()) {
+            v.push(join_win(dir, "logs"));
+        }
+    }
+    for d in logs_dirs(base, tmp) {
+        if !v.contains(&d) {
+            v.push(d);
+        }
     }
     v
 }
@@ -330,6 +352,38 @@ mod tests {
         assert_eq!(
             log_path_line("C:\\L\\kapture\\logs"),
             "arquivo de log: C:\\L\\kapture\\logs\\kapture.log"
+        );
+    }
+
+    #[test]
+    fn modo_dev_usa_logs_no_diretorio_atual() {
+        assert!(is_dev(&["--dev".into()]));
+        assert!(!is_dev(&["--outro".into()]));
+        assert_eq!(
+            logs_dirs_for(true, Some("F:\\Kapture"), Some("C:\\L"), "C:\\T"),
+            vec![
+                "F:\\Kapture\\logs",
+                "C:\\L\\kapture\\logs",
+                "C:\\T\\kapture\\logs"
+            ]
+        );
+        // Sem --dev ou sem cwd válido, mantém só as pastas padrão.
+        assert_eq!(
+            logs_dirs_for(false, Some("F:\\Kapture"), Some("C:\\L"), "C:\\T"),
+            vec!["C:\\L\\kapture\\logs", "C:\\T\\kapture\\logs"]
+        );
+        assert_eq!(
+            logs_dirs_for(true, None, None, "C:\\T"),
+            vec!["C:\\T\\kapture\\logs"]
+        );
+        assert_eq!(
+            logs_dirs_for(true, Some(""), None, "C:\\T"),
+            vec!["C:\\T\\kapture\\logs"]
+        );
+        // Não duplica se o diretório atual já coincidir com a reserva.
+        assert_eq!(
+            logs_dirs_for(true, Some("C:\\T\\kapture"), None, "C:\\T"),
+            vec!["C:\\T\\kapture\\logs"]
         );
     }
 

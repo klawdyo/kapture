@@ -212,10 +212,12 @@ mod tests {
                     x: 0,
                     y: 0,
                     primary: true,
+                    thumb: None,
                 }],
                 wins: vec![Win {
                     id: 1,
                     title: "a".into(),
+                    thumb: None,
                 }],
             },
             ..Default::default()

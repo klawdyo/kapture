@@ -50,6 +50,8 @@ export const realBackend: Backend = {
   fitBar: (w, h) => call('fit_toolbar', { w, h }),
   setShield: (on) => call('set_shield', { on }),
   openSaved: (path, folder) => call('open_saved', { path, folder }),
+  savedInfo: (path) => call('saved_info', { path }),
+  renameSaved: (path, name) => call('rename_saved', { path, name }),
   fitSquare: (size) => getCurrentWindow().setSize(new PhysicalSize(size, size)),
   onMic: (cb) => on<{ level: number }>('mic-level', (p) => cb(p.level)),
   onState: (cb) => on('rec-state', cb),

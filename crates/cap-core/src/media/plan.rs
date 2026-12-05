@@ -68,6 +68,7 @@ mod tests {
             x,
             y: 0,
             primary,
+            thumb: None,
         }
     }
 

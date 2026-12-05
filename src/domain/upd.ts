@@ -44,6 +44,12 @@ export function okUrl(url: string): boolean {
 /** Texto da versão sem o prefixo 'v' (ex.: 'v1.2.3' vira '1.2.3'). */
 export const bare = (tag: string): string => tag.trim().replace(/^[vV]/, '')
 
+/** Versão placeholder do repositório (builds locais sem carimbo do release). */
+export const DEV_VER = '0.1.0'
+
+/** Indica se a versão é o placeholder de desenvolvimento (não deve avisar atualização). */
+export const isDevVer = (v: string): boolean => bare(v) === DEV_VER
+
 /**
  * Interpreta a resposta de `releases/latest` do GitHub. Devolve a
  * atualização candidata ou null se faltar campo, for rascunho,
